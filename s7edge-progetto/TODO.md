@@ -1,4 +1,4 @@
-# TODO: cose da sistemare e da aggiungere (10 dicembre 2026)
+﻿# TODO: cose da sistemare e da aggiungere (10 dicembre 2026)
 
 Ordine = priorita' proposta (A = subito / sblocca altro, B = utile presto, C = lungo termine).
 Stato di partenza: USB+adb, UFS lettura ~480 MiB/s, microSD lettura 22,5 MB/s / scrittura ~6 MB/s / disco UEFI con GPT+FAT32, luci tasti. Immagine: out\boot-t66.img.
@@ -47,4 +47,20 @@ Stato di partenza: USB+adb, UFS lettura ~480 MiB/s, microSD lettura 22,5 MB/s / 
 - Rileggere con la webcam il conteggio di cntpct (stima ~26 MHz) o aggiungere un comando `adb shell` che lo stampi esatto (TODO 1.3).
 - Una riga lunga puo' spezzarsi tra due schermate: far partire ogni sezione a inizio schermata o ripetere l'ultima riga.
 - Aggiungere allo schermo lo stato microSD/UFS quando il bring-up diventa automatico (TODO 1.2).
-
+## 5. MUSICA: far arrivare dati audio veri al codec (10 dic 2026)
+Stato di partenza: l'altoparlante principale e l'auricolare suonano con il tono a 1 kHz (ud spk, ud beep, boot-t88.img). Il codec da solo non riproduce musica: i campioni devono arrivare dal processore via I2S.
+Percorso: file WAV su microSD -> RAM -> I2S0 dell'AP (0x11440000, PIO sul FIFO) -> AIF1 del codec -> mixer -> AIF4 -> MAX98506 (come l'altoparlante) oppure OUT3L (auricolare). Dettagli e registri: vault\06-audio.md.
+| # | Passo | Note e rischi | Pr. |
+|---|-------|---------------|-----|
+| M1 | **Mappa di memoria**: aggiungere LPASS (0x11400000 e 0x11500000, 0x100), I2S0 (0x11440000), CMU audio (base da trovare in pwrcal/S5E8890-cmusfr.h: CMU_AUD_BASE), SRAM audio (0x03000000, 0x24000) con un patch in uild\patch | senza mappa ogni lettura blocca l'UEFI; le voci passano da 27 a circa 31: aggiornare la guardia (TODO 1.4) e dedupe-mm.py | A |
+| M2 | **Alimentare il dominio audio (pd_aud)** dal PMU e leggerne lo stato (sola lettura prima) | leggere registri di un blocco spento BLOCCA il telefono (reset manuale Volume Giu + Power, poi TWRP): procedere a passi piccoli, un registro alla volta | A |
+| M3 | **Clock audio**: gate ud_lpass, ud_pll, gate_aud_mi2s, gate_aud_sclk_mi2s (CMU audio), poi il PLL audio a una frequenza multipla di 48 kHz | i valori vengono da lpass-exynos8890.c e dal CMU del kernel Samsung | A |
+| M4 | **Pin I2S0** dell'AP (i2s0_bus nel pinctrl) sulla funzione I2S; controllare i pin AIF1 del codec (GPIO15-18, registri 0x170E-0x1715: CTRL_1 = 0x2000 / CTRL_2 = 0x6000 come nel dtsi, il default 0x2001 e' GPIO!) | stessa causa del silenzio dell'altoparlante risolto il 10 dic | A |
+| M5 | **I2S0 in PIO**: IISCON/IISMOD/IISPSR, 48 kHz, 16 bit, stereo, I2S, master; scrivere i campioni in IISTXD controllando il livello del FIFO (IISFIC) | e' il controller "samsung,i2s-v5": serve leggere i.c del kernel Samsung per i registri; senza DMA la CPU resta occupata durante la riproduzione | A |
+| M6 | **Codec**: AIF1 come slave (BCLK/LRCLK dall'AP), RX1/RX2 -> mixer -> AIF4TX1/2 (altoparlante) o OUT3L (auricolare); SAMPLE_RATE_1 = 48 kHz | AIF4 e il lato amplificatore sono gia' fatti (ud spk) | A |
+| M7 | **Comando ud play**: legge un WAV 16 bit 48 kHz stereo da un indirizzo di RAM (db push verso /ram/0xADDR) e lo riproduce, con il volume limitato come ud spk | prima prova senza microSD: il file viene dal PC | A |
+| M8 | **Riprodurre da microSD** (FAT S7DEV): ud play FILE.WAV | richiede la lettura FAT gia' funzionante (sd mount / sd connect) | B |
+| M9 | **Altre frequenze** (44,1 kHz, 16 kHz) e mono: ricalcolo dei divisori e di DAI_SR dell'amplificatore (R01B) | l'amplificatore legge la frequenza da R01B bit 7:4 | C |
+| M10 | **Volume e mute** a runtime (tasti Volume Su/Giu), rampa all'accensione per evitare i colpi | oggi il volume massimo e' una costante (AUDIO_VOL_MAX_PCT = 100, scelta dell'utente) | B |
+| M11 | **Alternativa rapida e limitata**: melodia di beep cambiando SAMPLE_RATE_1 (il tono ha frequenza = campionamento / 48), poche note e irregolari | solo se M1-M7 si bloccano | C |
+| M12 | **Windows**: driver audio WDF/ACX per ARM64 che legga le risorse ACPI | NON fattibile finche' Windows non parte (ACPI, SMP, GIC: TODO 2.6); nessun driver Windows esiste oggi | C |
