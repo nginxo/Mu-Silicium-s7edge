@@ -8,6 +8,11 @@
 
 [Sources]
   BringupTest.c
+  UsbGadget.c
+  Hsi2c.c
+  TouchKey.c
+  Ufs.c
+  Sd.c
 
 [Packages]
   MdePkg/MdePkg.dec
@@ -16,6 +21,8 @@
   UefiDriverEntryPoint
   UefiBootServicesTableLib
   CacheMaintenanceLib
+  IoLib
+  BaseMemoryLib
 
 [Protocols]
   gEfiGraphicsOutputProtocolGuid

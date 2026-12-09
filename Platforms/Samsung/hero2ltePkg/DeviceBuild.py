@@ -27,7 +27,7 @@ class CommonPlatform ():
     PackagesSupported = ("hero2ltePkg")
     ArchSupported = ("AARCH64")
     TargetsSupported = ("DEBUG", "RELEASE")
-    Scopes = ('hero2lte', 'gcc_aarch64_linux', 'edk2-build')
+    Scopes = ('hero2lte', 'gcc_aarch64_linux')
     WorkspaceRoot = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     PackagesPath = (
         "Platforms/Samsung",
