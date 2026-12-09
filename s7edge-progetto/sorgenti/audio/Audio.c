@@ -45,6 +45,7 @@ STATIC UINT32  mSavedSpiDat;
 STATIC UINT32  mSavedRstCon;
 STATIC UINT32  mSavedRstDat;
 STATIC BOOLEAN mPmuSaved;
+STATIC BOOLEAN mClkOn;
 STATIC UINT32  mSavedPmuDebug;
 
 STATIC
@@ -127,12 +128,13 @@ STATIC VOID   Upd (UINT32 Reg, UINT32 Mask, UINT32 Val) { Wr (Reg, (Rd (Reg) & ~
 #define R_OUTPUT_ENABLES_1  0x400    // OUT3L_ENA = bit 5
 #define R_DAC_VOL_3L        0x421    // VOL [7:0] (0x80 = 0 dB, 0,5 dB/passo), MUTE bit 8, VU bit 9
 #define R_OUT3LMIX_SRC      0x6A0    // 0x04 = Tone Generator 1
-#define R_OUT3LMIX_VOL      0x6A1    // [7:1], 0x20 = 0 dB, 1 dB/passo
+#define R_OUT3LMIX_VOL      0x6A1    // [7:1], 0x80 = 0 dB (default), 1 dB/passo, minimo -32 dB
 
 // Limite di volume: DAC al 20% lineare = -14 dB = 28 passi sotto 0x80.
 #define DAC_VOL_20PCT       0x64
-// Mixer a 0 dB: il livello totale e' quello del DAC, cioe' al massimo il 20% (-14 dB).
-#define MIX_VOL_SAFE        0x20
+// Mixer a 0 dB. ATTENZIONE: nel registro il campo [7:1] ha 0 dB = 0x80 (default del chip), 0x20 sarebbe -48 dB:
+// con 0x20 il tono era inudibile (errore del 9-10 dic). Il livello totale e' quello del DAC, al massimo il 20% (-14 dB).
+#define MIX_VOL_SAFE        0x80
 
 // Tabella percentuale -> registro DAC. Qualsiasi valore sopra AUDIO_VOL_MAX_PCT viene tagliato.
 STATIC
@@ -157,6 +159,7 @@ ClockOff (
   VOID
   )
 {
+  mClkOn = FALSE;
   Wr (R_SYSTEM_CLOCK_1, 0x0004);           // SYSCLK spento (ENA = 0), sorgente FLL1 lasciata
   Upd (R_FLL1_CTRL_1, 0x0001, 0);          // FLL1 spento
 }
@@ -202,6 +205,7 @@ ClockOn (
   Wr (R_SAMPLE_RATE_1, 0x0003);                           // 48 kHz
   Wr (R_SYSTEM_CLOCK_1, (4U << 8) | 0x40 | 0x4);          // SYSCLK 98 MHz, ENA, sorgente FLL1
   gBS->Stall (5000);
+  mClkOn = TRUE;
   return (Rd (0x1881) >> 8) & 1;                          // 1 = FLL1 agganciato
 }
 
@@ -298,6 +302,7 @@ AudioRestore (
     MmioWrite32 (PMU_DEBUG, mSavedPmuDebug);
     mPmuSaved = FALSE;
   }
+  mClkOn = FALSE;
   mInit = FALSE;
 }
 
@@ -316,6 +321,15 @@ AudioDo (
   UINT32 Con;
 
   Out[0] = Out[1] = Out[2] = Out[3] = 0;
+
+  if (Op == 8 && !mInit) {                       // beep parte anche da spento: init automatico
+    INTN R = AudioDo (0, 0, 0, 0, Out);
+
+    if (R != 0) {
+      return R;
+    }
+    Out[0] = Out[1] = Out[2] = Out[3] = 0;
+  }
 
   if (Op == 0) {
     if (BitI2cRead (3, 0x66, 0x5A, &L30, 1) != 0 || BitI2cRead (3, 0x66, 0x5B, &L31, 1) != 0) {
@@ -394,6 +408,24 @@ AudioDo (
       Out[2] = Rd (R_TONE_GEN_1);
       Out[3] = Rd (0x406);                       // RAW_OUTPUT_STATUS_1
       return 0;
+    case 8: {                                    // beep: A = durata in ms (max 5000), B = volume % (max 20). Accende tutto da solo.
+      UINT32 Ms = (A == 0) ? 500 : (A > 5000 ? 5000 : A);
+      UINT32 Lock;
+
+      if (!mClkOn) {
+        Lock = ClockOn (0);
+        if (Lock == 0) {
+          return (INTN)0xE0000020;                // FLL1 non agganciato: niente suono
+        }
+      }
+      ToneOn (B == 0 ? AUDIO_VOL_MAX_PCT : B, 0);  // modo 0 = OUT3L da solo (l'auricolare e' a ponte L-R: L+R in fase si annullano)
+      for (Lock = 0; Lock < Ms; Lock++) {
+        gBS->Stall (1000);
+      }
+      ToneOff ();
+      Out[0] = Ms;
+      return 0;
+    }
     case 7:                                      // clkoff
       ToneOff ();
       ClockOff ();

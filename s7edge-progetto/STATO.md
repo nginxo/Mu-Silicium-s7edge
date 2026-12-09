@@ -1,6 +1,6 @@
-# STATO (9 dicembre 2026, sera) — LEGGERE PER PRIMO, poi vault\00-INDICE.md
+﻿# STATO (9 dicembre 2026, sera) â€” LEGGERE PER PRIMO, poi vault\00-INDICE.md
 
-## NUOVO (10 dic): AUDIO UEFI - codec CS47L91 acceso (boot-t76.img), tono sull'auricolare da ASCOLTARE
+## NUOVO (10 dic): AUDIO UEFI - codec CS47L91 acceso, TONO UDITO dall'auricolare (boot-t80.img, `adb shell aud beep`)
 `adb shell aud init / id / clk 0 / tone 1 / tone 0 / off` (dettagli e registri in vault\06-audio.md). Ottenuto: ID codec 0x6364 via SPI bit-bang, FLL1 agganciato da 26 MHz (clock AP via PMU_DEBUG),
 SYSCLK 98,304 MHz, 48 kHz, uscita OUT3L attiva con tono. **Volume massimo 20% imposto dal codice** (DAC 0x64 = -14 dB; `aud wr` rifiuta 0x400-0x47F).
 Da fare: confermare con l'orecchio che dall'auricolare esce 1 kHz; altoparlante principale (amp esterno su SPKDAT1); riproduzione di dati veri (I2S/ABOX dall'AP); driver Windows (non esiste, Windows non parte).

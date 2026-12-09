@@ -57,3 +57,10 @@ Altoparlante principale: NON e' pilotato dal codec ma da un amplificatore estern
 - L'utente NON ha sentito suono dall'auricolare con il MODO 0 (9-10 dic, 20%). Ipotesi: l'auricolare e' un carico a ponte tra HPOUT3L e HPOUT3R (il machine driver Samsung collega RCV a entrambi): serve L/R in controfase o modalita' mono-BTL; con L+R in fase la differenza e' zero. Non ci sono i mixer_paths Android nei backup: da provare a orecchio.
 - Prova d'ascolto consigliata (avvicinare la parte ALTA del telefono all'orecchio): `.\strumenti\telefono\usbrun3.ps1 -Image boot-t77.img -Settle 12 -Commands "aud init;aud clk 0;aud tone 1 20 0;wait 6;aud tone 1 20 1;wait 6;aud tone 0;aud off"` (6 s modo 0, poi 6 s modo 1).
 - Le registrazioni del microfono PC sono inutili e invasive (il microfono era in uso): non usarle.
+
+## 10 dic 2026, sera: AUDIO UDITO DALL'AURICOLARE (boot-t80.img)
+- L'utente ha SENTITO il tono (basso, al 20%) solo in MODO 0 (OUT3L da solo); in MODO 1 (OUT3L+OUT3R in fase) NON si sente. Conferma: l'auricolare (RCV) e' un carico a ponte tra HPOUT3L e HPOUT3R, quindi i due canali in fase si annullano. Si pilota OUT3L da solo.
+- Causa dell'inudibile precedente: volume del mixer scritto 0x20 (circa -48 dB) invece di 0x80 (0 dB, default). Corretto (MIX_VOL_SAFE = 0x80).
+- Comando pronto: `adb shell aud beep MS PCT` (MS e PCT in ESADECIMALE: 1000 = 4096 ms; MS max 0x1388 = 5000, PCT max 0x14 = 20 dec; se si mette 20 esadecimale vale 32 e viene tagliato a 20). Fa da solo init + clock + tono OUT3L + spegnimento del tono.
+- Modi 2 e 3 (OUT1/EPOUT) non funzionano; non servono.
+- Mancano: altoparlante principale (amp esterno su SPKDAT1, probabile MAX98505/06), audio vero (I2S/ABOX dall'AP: il codec da solo sa fare solo tono), frequenza del tono (1 kHz fisso), driver Windows (non esiste).

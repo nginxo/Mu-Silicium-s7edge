@@ -678,6 +678,8 @@ ShellCmd (
       Op = 2;
     } else if (End - C >= 2 && CompareMem (C, "wr", 2) == 0) {
       Op = 3;
+    } else if (End - C >= 4 && CompareMem (C, "beep", 4) == 0) {
+      Op = 8;
     } else if (End - C >= 6 && CompareMem (C, "clkoff", 6) == 0) {
       Op = 7;
     } else if (End - C >= 3 && CompareMem (C, "clk", 3) == 0) {
