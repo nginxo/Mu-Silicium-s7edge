@@ -1,0 +1,10 @@
+p = "/root/s7uefi/Mu-Silicium/Platforms/Samsung/hero2ltePkg/Drivers/BringupTestDxe/BringupTest.c"
+c = open(p).read()
+c = c.replace("extern UINT32 gUsbDbg[10];", "extern UINT32 gUsbDbg[14];")
+c = c.replace("Row < 10; Row++", "Row < 14; Row++")
+c = c.replace("if (mRows < 10) {", "if (mRows < 14) {")
+c = c.replace("X0 = 50 + (Row / 5) * 700;", "X0 = 50 + (Row / 7) * 700;")
+c = c.replace("Y0 = 650 + (Row % 5) * 170;", "Y0 = 650 + (Row % 7) * 170;")
+c = c.replace("mRows = 10;", "mRows = 14;")
+open(p, "w").write(c)
+print("ok", c.count("14"))
