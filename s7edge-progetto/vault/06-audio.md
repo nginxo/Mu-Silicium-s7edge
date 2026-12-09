@@ -12,3 +12,41 @@
   debug solo via schermo. NON affrontato finche' non abbiamo USB (debug rapido) e storage.
 - Sorgenti utili da leggere quando si fara': drivers/mfd/cs47l91*, sound/soc/samsung/ (kernel vendor 3.18),
   il mainline Linux 6.18 ha sound/soc/codecs/cs47l92? (da verificare: madera) ma non il lato AP Exynos8890.
+
+## 9 dic 2026 sera: inizio driver. Cablaggio verificato nel dtsi vendor (exynos8890-sound-cs47l91.dtsi)
+Sorgenti locali (WSL): kernel Samsung `/root/s7edge/inspect-kernel/android_kernel_samsung_universal8890-*/` e Linux 6.18 `/root/s7edge/mainline/linux-6.18/` (sound/soc/codecs/madera.c).
+- CORREZIONE: il codec CS47L91 e' su **spi_0 @ 0x14d20000** (non spi_8/9 come scritto sopra), SPI max 25 MHz, chip select = GPIO **gpe2[1]**.
+- Reset codec: GPIO **gpe6[5]** (`wlf,reset`); pinctrl `codec_reset`, `codec_irq`.
+- Alimentazioni: AVDD, DBVDD1-4, CPVDD, SPKVDDL/R = **ldo30** del PMIC; DCVDD = **ldo31**. Vanno accesi PRIMA del reset (PMIC principale: s2mps16, I2C hsi2c_15 0x10550000 addr 0x66, I2C software bus 3 in TouchKey.c).
+- Da trovare ancora: indirizzi registro/valori per ldo30/ldo31 in s2mps16, clock che il codec riceve (MCLK/32 kHz: guardare `clocks`/`wlf,sysclk` in exynos8890-hero2lte_*audio*/ sound), pin SPI0 (pinctrl), mappa AIF/I2S verso ABOX e il percorso verso l'altoparlante.
+- Il pinctrl dei GPIO del codec (`wlf,gpio-defaults`) e' quasi tutto 0xffffffff = default del chip.
+
+## REGOLA DI SICUREZZA AUDIO (richiesta dell'utente, 9 dic 2026): volume al 20%
+Primi suoni a volume basso, perche' si prova in condominio. Nel codice: costante unica `AUDIO_VOL_MAX_PCT = 20` che limita (a) il volume digitale/di uscita del codec e (b) l'ampiezza del tono generato;
+nessun comando adb puo' superarla (se si chiede di piu' viene tagliato a 20 e lo schermo di debug lo scrive). Assunzione da confermare: 20% = 20% dell'ampiezza lineare piena (~ -14 dBFS), con
+volume di uscita del codec al 20% della corsa; si parte dalla cuffia/uscita piu' sicura prima dell'altoparlante. Prima prova: SOLA LETTURA del registro ID del codec via SPI (nessun suono).
+
+## Piano
+1. Alimentare ldo30/ldo31 (PMIC), reset gpe6[5], SPI0 (clock+pin) -> leggere ID codec (sola lettura). Mostrarlo sullo schermo di debug.
+2. Caricare la sequenza minima di init Madera (da madera.c / patch del kernel Samsung) per un solo percorso: tono interno del codec (tone generator) -> uscita; volume <= 20%.
+3. Solo dopo: I2S/ABOX dal lato AP per riprodurre dati veri.
+
+## 9 dic sera, misure sul telefono (boot-t71, sola lettura, PMIC s2mps16 addr 0x66 su I2C software bus 3)
+- LDO30 = "VDD_1.8V_CODEC_PMIC" 1,8 V (dts herolte: boot-on, always-on): registro **0x5A = 0xEC** -> ACCESO da S-Boot (bit 7:6 = 11).
+- LDO31 = "VDD_1.2V_CODEC" 1,2 V: registro **0x5B = 0xE8** -> ACCESO. (Controllo: 0x3B = 0x00, il rail SD, spento come previsto.)
+- Quindi le alimentazioni del codec NON vanno accese da noi: basta verificarle. (Registri: S2MPS16_REG_L25CTRL = 0x55 ... L30 = 0x5A, L31 = 0x5B, da include/linux/mfd/samsung/s2mps16.h.)
+- Da fare: leggere lo stato di gpe6[5] (reset codec) e gpe2[1] (CS SPI) e trovare le basi GPIO di gpe*; clock SPI0 (spi@14d20000) e pin; clock del codec (guardare sound/soc/samsung/lucky_arizona.c e seiren/).
+
+## 9-10 dic 2026: DRIVER AUDIO UEFI `sorgenti\audio\Audio.c` (boot-t76.img) - codec acceso, tono sull'auricolare (ascolto da confermare)
+Comandi `adb shell aud ...` (numeri esadecimali; risposta = codice + 4 valori; codice 0 = ok):
+- `aud init`   controlla LDO30/31 (0x5A/0x5B del PMIC, devono essere ec/e8: gia' accesi da S-Boot), configura i pin SPI (gpe2) e rilascia il reset (gpe6-5).
+- `aud id`     legge il registro 0x00: **0x6364 = CS47L90/91**, letto due volte (uguale). SPI bit-bang, nessun clock del controller SPI.
+- `aud rd REG` / `aud wr REG VAL` registri a 16 bit; scrivere in 0x400-0x47F e' RIFIUTATO (sezione di uscita: solo con `tone`, che applica il limite).
+- `aud clk [0|1]` clock di sistema: 0 = MCLK1 26 MHz (accende il clock AP con PMU_DEBUG 0x105C0A00 |= 0x1F00, bit0 = 0) -> FLL1 -> 98,304 MHz; 1 = MCLK2 32 kHz. Risposta Out0 = 1 se FLL1 agganciato (0x1881 bit 8).
+  Parametri FLL da 26 MHz: REFDIV 1 (13 MHz), FRATIO 0, N 7, THETA 913, LAMBDA 1625, GAIN 5. **ATTENZIONE: il default di FLL1_CONTROL_1 (0x171) e' 0x0002 = FREERUN: va azzerato (scrivere 0x0001), altrimenti non aggancia.**
+  Con 32 kHz (MCLK2) NON si e' agganciato (il 32 kHz del PMIC probabilmente non e' abilitato verso il codec): da qui la scelta di MCLK1.
+- `aud tone 1 [PCT]` / `aud tone 0` tono interno 1 kHz -> OUT3L (HPOUT3L = auricolare/RCV). PCT e' tagliato a 20 (AUDIO_VOL_MAX_PCT): DAC_DIGITAL_VOLUME_3L (0x421) = 0x64 (-14 dB), mixer a 0 dB (0x6A1 = 0x20).
+- `aud clkoff`, `aud off` (spegne tono e clock, rimette il reset attivo e PMU_DEBUG come prima; chiamata anche prima di ogni riavvio da SdRailsOff).
+Verificato: stato dopo `tone 1`: OUTPUT_ENABLES 0x400 = 0x20, RAW_OUTPUT_STATUS 0x406 = 0x20 (OUT3L attiva), SAMPLE_RATE_1_STATUS 0x10A = 3 (48 kHz), TONE 0x20 = 1, mixer 0x6A0 sorgente 0x04.
+NON verificato: che esca davvero suono. Il microfono Fifine non ha rilevato 1 kHz (ronzio ambiente 200-350 Hz): serve qualcuno che ascolti l'auricolare (in alto, vicino alla fotocamera frontale). HP_CTRL_3L/EDRE non toccati.
+Altoparlante principale: NON e' pilotato dal codec ma da un amplificatore esterno (lucky_external_amp) alimentato in digitale da SPKDAT1: serve ancora capire quale amp (probabile MAX98505/06) e il suo I2C. Windows: nessun driver (Windows non parte ancora).

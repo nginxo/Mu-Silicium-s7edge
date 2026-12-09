@@ -27,6 +27,7 @@ if ($Image -ne "-") {
 $n = 0
 foreach ($cmd in ($Commands -split ";")) {
   $cmd = $cmd.Trim(); if (-not $cmd) { continue }
+  if ($cmd -like "rec *") { $pp = $cmd -split " "; $wav = "$out\$($pp[2]).wav"; Remove-Item $wav -ErrorAction SilentlyContinue; Start-Process -FilePath $ff -ArgumentList ("-hide_banner -loglevel error -y -f dshow -i `"audio=Microfono (Fifine Microphone)`" -t " + $pp[1] + " `"" + $wav + "`"") -WindowStyle Hidden; "[registrazione $($pp[1]) s -> $wav]"; continue }
   if ($cmd -like "wait*") { Start-Sleep -Milliseconds ([int]([double]($cmd -replace "[^0-9.]","") * 1000)); continue }
   if ($cmd -like "photo*") { $n++; & "$root\strumenti\webcam\snap.ps1" -Out "$out\$Tag$n.jpg"; continue }
   "> $cmd"

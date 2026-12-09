@@ -1,0 +1,356 @@
+/**
+  Cirrus Logic CS47L91 (Madera) audio codec, hero2lte.
+
+  Il codec e' su spi_0 (0x14d20000): qui l'SPI e' pilotato a mano (bit-bang) sui pin gpe2
+  del blocco GPIO PERIC1, cosi' non servono i clock del controller SPI.
+    gpe2-0 = SCLK, gpe2-1 = CS, gpe2-2 = MISO, gpe2-3 = MOSI;  reset codec = gpe6-5 (alto = attivo).
+  Alimentazioni: LDO30 (1,8 V, reg 0x5A) e LDO31 (1,2 V, reg 0x5B) del PMIC s2mps16 (I2C 0x66, bus soft 3):
+  le accende S-Boot, qui si controlla soltanto.
+  Frame Madera: indirizzo 32 bit BE (bit 31 = lettura), 16 bit di padding, dato 16 bit BE. SPI modo 0.
+
+  SICUREZZA: il volume non puo' superare AUDIO_VOL_MAX_PCT (richiesta dell'utente: prove in condominio).
+  I registri della sezione di uscita (0x400-0x47F) NON si scrivono con "aud wr": passano solo da
+  operazioni che applicano il limite.
+
+  SPDX-License-Identifier: BSD-2-Clause-Patent
+**/
+
+#include <Uefi.h>
+#include <Library/IoLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+
+#define AUDIO_VOL_MAX_PCT   20
+
+#define SPI_CON   0x14CC00A0UL     // gpe2
+#define SPI_DAT   0x14CC00A4UL
+#define RST_CON   0x14CC0040UL     // gpe6
+#define RST_DAT   0x14CC0044UL
+#define PIN_CLK   0
+#define PIN_CS    1
+#define PIN_MISO  2
+#define PIN_MOSI  3
+#define PIN_RST   5
+
+#define MADERA_ID_CS47L90   0x6364     // vale anche per CS47L91
+
+// MCLK1 del codec = clock 26 MHz dell'AP (vclk oscclk_aud): PMU_DEBUG bit 8..12 = TCXO_IN0..4 a 1, bit 0 = CLKOUT0_DISABLE a 0.
+#define PMU_DEBUG           0x105C0A00UL
+#define PMU_DEBUG_MCLK_ON   0x00001F00UL
+
+INTN BitI2cRead (UINT32 Bus, UINT8 Addr, UINT8 Reg, UINT8 *Out, UINT32 Len);
+
+STATIC BOOLEAN mInit;
+STATIC UINT32  mSavedSpiCon;
+STATIC UINT32  mSavedSpiDat;
+STATIC UINT32  mSavedRstCon;
+STATIC UINT32  mSavedRstDat;
+STATIC BOOLEAN mPmuSaved;
+STATIC UINT32  mSavedPmuDebug;
+
+STATIC
+VOID
+SpiSet (
+  IN UINT32 Pin,
+  IN UINT32 High
+  )
+{
+  if (High != 0) {
+    MmioOr32 (SPI_DAT, 1U << Pin);
+  } else {
+    MmioAnd32 (SPI_DAT, ~(1U << Pin));
+  }
+}
+
+STATIC
+UINT8
+SpiByte (
+  IN UINT8 Out
+  )
+{
+  UINT8  In = 0;
+  UINT32 I;
+
+  for (I = 0; I < 8; I++) {
+    SpiSet (PIN_MOSI, (Out >> (7 - I)) & 1);
+    gBS->Stall (1);
+    SpiSet (PIN_CLK, 1);
+    gBS->Stall (1);
+    In = (UINT8)((In << 1) | ((MmioRead32 (SPI_DAT) >> PIN_MISO) & 1));
+    SpiSet (PIN_CLK, 0);
+  }
+  return In;
+}
+
+STATIC
+UINT32
+SpiXfer (
+  IN BOOLEAN Read,
+  IN UINT32  Reg,
+  IN UINT32  Val
+  )
+{
+  UINT32 Hi;
+  UINT32 Lo;
+
+  SpiSet (PIN_CS, 0);
+  gBS->Stall (2);
+  SpiByte ((UINT8)((Reg >> 24) | (Read ? 0x80 : 0)));
+  SpiByte ((UINT8)(Reg >> 16));
+  SpiByte ((UINT8)(Reg >> 8));
+  SpiByte ((UINT8)Reg);
+  SpiByte (0);   // padding 16 bit
+  SpiByte (0);
+  Hi = SpiByte (Read ? 0 : (UINT8)(Val >> 8));
+  Lo = SpiByte (Read ? 0 : (UINT8)Val);
+  gBS->Stall (2);
+  SpiSet (PIN_CS, 1);
+  gBS->Stall (2);
+  return (Hi << 8) | Lo;
+}
+
+STATIC UINT32 Rd (UINT32 Reg) { return SpiXfer (TRUE, Reg, 0); }
+STATIC VOID   Wr (UINT32 Reg, UINT32 Val) { SpiXfer (FALSE, Reg, Val & 0xFFFF); }
+STATIC VOID   Upd (UINT32 Reg, UINT32 Mask, UINT32 Val) { Wr (Reg, (Rd (Reg) & ~Mask) | (Val & Mask)); }
+
+// Registri Madera (CS47L90/91) usati qui. Valori da Linux sound/soc/codecs/madera.c e registers.h.
+#define R_TONE_GEN_1        0x020
+#define R_SYSTEM_CLOCK_1    0x101
+#define R_SAMPLE_RATE_1     0x102
+#define R_FLL1_CTRL_1       0x171
+#define R_FLL1_CTRL_2       0x172
+#define R_FLL1_CTRL_3       0x173    // THETA
+#define R_FLL1_CTRL_4       0x174    // LAMBDA
+#define R_FLL1_CTRL_5       0x175    // FRATIO [11:8]
+#define R_FLL1_CTRL_6       0x176    // REFCLK_DIV [7:6], REFCLK_SRC [3:0]
+#define R_FLL1_CTRL_7       0x179    // GAIN [5:2]
+#define R_FLL1_EFS_2        0x17A    // PHASE_ENA [11], PHASE_GAIN [15:12]
+#define R_OUTPUT_ENABLES_1  0x400    // OUT3L_ENA = bit 5
+#define R_DAC_VOL_3L        0x421    // VOL [7:0] (0x80 = 0 dB, 0,5 dB/passo), MUTE bit 8, VU bit 9
+#define R_OUT3LMIX_SRC      0x6A0    // 0x04 = Tone Generator 1
+#define R_OUT3LMIX_VOL      0x6A1    // [7:1], 0x20 = 0 dB, 1 dB/passo
+
+// Limite di volume: DAC al 20% lineare = -14 dB = 28 passi sotto 0x80.
+#define DAC_VOL_20PCT       0x64
+// Mixer a 0 dB: il livello totale e' quello del DAC, cioe' al massimo il 20% (-14 dB).
+#define MIX_VOL_SAFE        0x20
+
+// Tabella percentuale -> registro DAC. Qualsiasi valore sopra AUDIO_VOL_MAX_PCT viene tagliato.
+STATIC
+UINT32
+DacVolFromPct (
+  IN UINT32 Pct
+  )
+{
+  if (Pct > AUDIO_VOL_MAX_PCT) {
+    Pct = AUDIO_VOL_MAX_PCT;
+  }
+  if (Pct >= 20) return DAC_VOL_20PCT;     // -14 dB
+  if (Pct >= 10) return 0x58;              // -20 dB
+  if (Pct >= 5)  return 0x4C;              // -26 dB
+  if (Pct >= 2)  return 0x3C;              // -34 dB
+  return 0x30;                             // -40 dB
+}
+
+STATIC
+VOID
+ClockOff (
+  VOID
+  )
+{
+  Wr (R_SYSTEM_CLOCK_1, 0x0004);           // SYSCLK spento (ENA = 0), sorgente FLL1 lasciata
+  Upd (R_FLL1_CTRL_1, 0x0001, 0);          // FLL1 spento
+}
+
+// FLL1 -> 98,304 MHz per SYSCLK. Parametri calcolati con lo stesso algoritmo di madera_calc_fll.
+//   Src 0: MCLK1 = 26 MHz (clock AP): REFDIV 1 (13 MHz), FRATIO 0, N 7, THETA 913, LAMBDA 1625, GAIN 5
+//   Src 1: MCLK2 = 32768 Hz (PMIC):  REFDIV 0, FRATIO 15, N 187, THETA 1, LAMBDA 2, GAIN 0
+STATIC
+UINT32
+ClockOn (
+  IN UINT32 Src
+  )
+{
+  UINT32 I;
+
+  if (Src == 0) {
+    if (!mPmuSaved) {
+      mSavedPmuDebug = MmioRead32 (PMU_DEBUG);
+      mPmuSaved = TRUE;
+    }
+    MmioAndThenOr32 (PMU_DEBUG, ~1UL, PMU_DEBUG_MCLK_ON);   // 26 MHz verso il codec
+    gBS->Stall (1000);
+    Wr (R_FLL1_CTRL_3, 913);
+    Wr (R_FLL1_CTRL_4, 1625);
+    Upd (R_FLL1_CTRL_5, 0x0F00, 0U << 8);
+    Upd (R_FLL1_CTRL_6, 0x00CF, (1U << 6) | 0U);         // div 2, sorgente MCLK1
+    Upd (R_FLL1_CTRL_7, 0x003C, 5U << 2);
+    Upd (R_FLL1_EFS_2, 0xF800, 2U << 12);
+    Wr (R_FLL1_CTRL_2, 0x8000 | 7);
+  } else {
+    Wr (R_FLL1_CTRL_3, 1);
+    Wr (R_FLL1_CTRL_4, 2);
+    Upd (R_FLL1_CTRL_5, 0x0F00, 15U << 8);
+    Upd (R_FLL1_CTRL_6, 0x00CF, (0U << 6) | 1U);         // div 1, sorgente MCLK2
+    Upd (R_FLL1_CTRL_7, 0x003C, 0);
+    Upd (R_FLL1_EFS_2, 0xF800, 2U << 12);
+    Wr (R_FLL1_CTRL_2, 0x8000 | 187);
+  }
+  Upd (R_FLL1_CTRL_1, 0x0003, 0x0001);                    // FLL1_ENA = 1, FREERUN = 0 (il default del chip e' FREERUN = 1)
+  for (I = 0; I < 100 && (Rd (0x1881) & 0x0100) == 0; I++) {   // attesa lock (IRQ1_RAW_STATUS_2 bit 8)
+    gBS->Stall (1000);
+  }
+  Wr (R_SAMPLE_RATE_1, 0x0003);                           // 48 kHz
+  Wr (R_SYSTEM_CLOCK_1, (4U << 8) | 0x40 | 0x4);          // SYSCLK 98 MHz, ENA, sorgente FLL1
+  gBS->Stall (5000);
+  return (Rd (0x1881) >> 8) & 1;                          // 1 = FLL1 agganciato
+}
+
+// Tono interno del codec (1 kHz) sull'auricolare (HPOUT3L). Pct e' il volume richiesto, tagliato a 20.
+STATIC
+VOID
+ToneOn (
+  IN UINT32 Pct
+  )
+{
+  Wr (R_OUT3LMIX_SRC, 0x04);
+  Wr (R_OUT3LMIX_VOL, MIX_VOL_SAFE);
+  Wr (R_DAC_VOL_3L, 0x0200 | DacVolFromPct (Pct));   // VU + volume limitato, MUTE = 0
+  Upd (R_OUTPUT_ENABLES_1, 0x0020, 0x0020);          // OUT3L_ENA
+  Wr (R_TONE_GEN_1, 0x0001);                         // TONE1_ENA
+}
+
+STATIC
+VOID
+ToneOff (
+  VOID
+  )
+{
+  Wr (R_TONE_GEN_1, 0);
+  Wr (R_DAC_VOL_3L, 0x0200 | 0x0100);                // muto
+  Upd (R_OUTPUT_ENABLES_1, 0x0020, 0);
+  Wr (R_OUT3LMIX_SRC, 0);
+}
+
+// Rimette pin e reset come li ha lasciati S-Boot (reset del codec attivo). Chiamata prima di ogni riavvio.
+VOID
+AudioRestore (
+  VOID
+  )
+{
+  if (!mInit) {
+    return;
+  }
+  MmioAnd32 (RST_DAT, ~(1U << PIN_RST));      // reset attivo
+  gBS->Stall (1000);
+  MmioWrite32 (SPI_DAT, mSavedSpiDat);
+  MmioWrite32 (SPI_CON, mSavedSpiCon);
+  MmioWrite32 (RST_DAT, mSavedRstDat);
+  MmioWrite32 (RST_CON, mSavedRstCon);
+  if (mPmuSaved) {
+    MmioWrite32 (PMU_DEBUG, mSavedPmuDebug);
+    mPmuSaved = FALSE;
+  }
+  mInit = FALSE;
+}
+
+// Op: 0 init, 1 id, 2 rd REG, 3 wr REG VAL, 4 off. Come SdDo/UfsDo: 0 = ok, Out[0..3] = risultati.
+INTN
+AudioDo (
+  IN  UINT32 Op,
+  IN  UINT32 A,
+  IN  UINT32 B,
+  IN  UINT32 C,
+  OUT UINT32 *Out
+  )
+{
+  UINT8  L30 = 0;
+  UINT8  L31 = 0;
+  UINT32 Con;
+
+  Out[0] = Out[1] = Out[2] = Out[3] = 0;
+
+  if (Op == 0) {
+    if (BitI2cRead (3, 0x66, 0x5A, &L30, 1) != 0 || BitI2cRead (3, 0x66, 0x5B, &L31, 1) != 0) {
+      return (INTN)0xE0000011;                 // PMIC illeggibile
+    }
+    Out[0] = L30;
+    Out[1] = L31;
+    if ((L30 >> 6) != 3 || (L31 >> 6) != 3) {
+      return (INTN)0xE0000010;                 // alimentazioni codec spente: non si va avanti
+    }
+    if (!mInit) {
+      mSavedSpiCon = MmioRead32 (SPI_CON);
+      mSavedSpiDat = MmioRead32 (SPI_DAT);
+      mSavedRstCon = MmioRead32 (RST_CON);
+      mSavedRstDat = MmioRead32 (RST_DAT);
+      mInit = TRUE;
+    }
+    // reset attivo (basso), SPI a riposo: CS alto, CLK e MOSI bassi
+    Con = MmioRead32 (RST_CON);
+    MmioWrite32 (RST_DAT, MmioRead32 (RST_DAT) & ~(1U << PIN_RST));
+    MmioWrite32 (RST_CON, (Con & ~(0xFU << (PIN_RST * 4))) | (1U << (PIN_RST * 4)));
+    MmioWrite32 (SPI_DAT, (MmioRead32 (SPI_DAT) | (1U << PIN_CS)) & ~((1U << PIN_CLK) | (1U << PIN_MOSI)));
+    Con  = MmioRead32 (SPI_CON);
+    Con &= ~((0xFU << (PIN_CLK * 4)) | (0xFU << (PIN_CS * 4)) | (0xFU << (PIN_MISO * 4)) | (0xFU << (PIN_MOSI * 4)));
+    Con |= (1U << (PIN_CLK * 4)) | (1U << (PIN_CS * 4)) | (1U << (PIN_MOSI * 4));   // MISO resta ingresso
+    MmioWrite32 (SPI_CON, Con);
+    gBS->Stall (2000);
+    MmioOr32 (RST_DAT, 1U << PIN_RST);          // rilascio del reset
+    gBS->Stall (30000);                         // avvio interno del codec (errata DCVDD: 10-15 ms)
+    return 0;
+  }
+
+  if (Op == 4) {
+    if (mInit) {
+      ToneOff ();
+      ClockOff ();
+    }
+    AudioRestore ();
+    return 0;
+  }
+
+  if (!mInit) {
+    return (INTN)0xE0000001;                    // prima serve "aud init"
+  }
+
+  switch (Op) {
+    case 1:
+      Out[0] = SpiXfer (TRUE, 0x00, 0);         // SOFTWARE_RESET legge l'ID del chip
+      Out[1] = SpiXfer (TRUE, 0x01, 0);         // HARDWARE_REVISION
+      Out[2] = SpiXfer (TRUE, 0x00, 0);         // seconda lettura: deve essere uguale
+      return (Out[0] == MADERA_ID_CS47L90 && Out[2] == Out[0]) ? 0 : (INTN)0xE0000002;
+    case 2:
+      Out[0] = SpiXfer (TRUE, A, 0);
+      return 0;
+    case 3:
+      if (A >= 0x400 && A < 0x480) {
+        return (INTN)0xE0000003;                // sezione di uscita: solo con il limite di volume
+      }
+      SpiXfer (FALSE, A, B & 0xFFFF);
+      Out[0] = SpiXfer (TRUE, A, 0);            // rilettura
+      return 0;
+    case 5:                                      // clk: FLL1 + SYSCLK; Out0 = FLL1_CTRL_1, Out1 = SYSTEM_CLOCK_1
+      Out[0] = ClockOn (A);
+      Out[1] = Rd (R_SYSTEM_CLOCK_1);
+      Out[2] = Rd (0x1880);                      // IRQ1_RAW_STATUS_1 (bit 7 = BOOT_DONE)
+      Out[3] = Rd (0x1881);                      // IRQ1_RAW_STATUS_2 (bit 8 = FLL1_LOCK)
+      return 0;
+    case 6:                                      // tone A=1 acceso / 0 spento, B = volume % (max 20)
+      if (A != 0) {
+        ToneOn (B == 0 ? AUDIO_VOL_MAX_PCT : B);
+      } else {
+        ToneOff ();
+      }
+      Out[0] = Rd (R_OUTPUT_ENABLES_1);
+      Out[1] = Rd (R_DAC_VOL_3L);
+      Out[2] = Rd (R_TONE_GEN_1);
+      Out[3] = Rd (R_OUT3LMIX_SRC);
+      return 0;
+    case 7:                                      // clkoff
+      ToneOff ();
+      ClockOff ();
+      return 0;
+    default:
+      return (INTN)0xE00000FF;
+  }
+}

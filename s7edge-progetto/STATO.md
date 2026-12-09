@@ -1,5 +1,10 @@
 # STATO (9 dicembre 2026, sera) — LEGGERE PER PRIMO, poi vault\00-INDICE.md
 
+## NUOVO (10 dic): AUDIO UEFI - codec CS47L91 acceso (boot-t76.img), tono sull'auricolare da ASCOLTARE
+`adb shell aud init / id / clk 0 / tone 1 / tone 0 / off` (dettagli e registri in vault\06-audio.md). Ottenuto: ID codec 0x6364 via SPI bit-bang, FLL1 agganciato da 26 MHz (clock AP via PMU_DEBUG),
+SYSCLK 98,304 MHz, 48 kHz, uscita OUT3L attiva con tono. **Volume massimo 20% imposto dal codice** (DAC 0x64 = -14 dB; `aud wr` rifiuta 0x400-0x47F).
+Da fare: confermare con l'orecchio che dall'auricolare esce 1 kHz; altoparlante principale (amp esterno su SPKDAT1); riproduzione di dati veri (I2S/ABOX dall'AP); driver Windows (non esiste, Windows non parte).
+
 ## NUOVO (9 dic, sera): SCHERMO DI DEBUG A TESTO (boot-t71.img = ULTIMA; sostituisce le cifre a 7 segmenti)
 Solo righe `nome: valore` (nome = registro/campo, valore grezzo + al massimo una decodifica breve tipo `RUN ok`, `speed HS`), niente frasi: SYS, USB, DISPLAY, KEYS, TOUCHKEY LED. Sorgenti: `sorgenti\piattaforma\BringupTest.c` + `DbgFont.h`
 (generato da `build\gen-font.py`); build-sd.sh li copia in WSL con `build\patch\patch-menu.py`. Versione vecchia: `archivio\piattaforma-vecchi\`.

@@ -114,6 +114,7 @@ VOID BitI2cSetTen (UINT32 On);
 VOID SdRailsOff (VOID);
 INTN UfsDo (UINT32 Op, UINT32 A, UINT32 B, UINT32 C, UINT32 *Out);
 INTN SdDo (UINT32 Op, UINT32 A, UINT32 B, UINT32 C, UINT32 *Out);
+INTN AudioDo (UINT32 Op, UINT32 A, UINT32 B, UINT32 C, UINT32 *Out);
 INTN MuicBitRead (UINT8 Reg, UINT8 *Out, UINT32 Len);
 INTN MuicBitWrite (UINT8 Reg, UINT8 Val);
 
@@ -648,6 +649,51 @@ ShellCmd (
     B1 = ParseNum (&C, End);
     C1 = ParseNum (&C, End);
     Rc = UfsDo (Op, A1, B1, C1, Out);
+    K += Hex (Line + K, (UINT32)Rc, 8);
+    for (I = 0; I < 4; I++) {
+      Line[K++] = ' ';
+      K += Hex (Line + K, Out[I], 8);
+    }
+    Line[K++] = '\n';
+    Line[K]   = 0;
+    Say (1, Host, Line);
+  } else if (End - C >= 3 && CompareMem (C, "aud", 3) == 0) {
+    UINT32 Out[4];
+    UINT32 Op = 99;
+    INTN   Rc;
+    UINT32 A1;
+    UINT32 B1;
+    UINT32 C1;
+    UINT32 K = 0;
+
+    C += 3;
+    while (C < End && *C == ' ') {
+      C++;
+    }
+    if (End - C >= 4 && CompareMem (C, "init", 4) == 0) {
+      Op = 0;
+    } else if (End - C >= 2 && CompareMem (C, "id", 2) == 0) {
+      Op = 1;
+    } else if (End - C >= 2 && CompareMem (C, "rd", 2) == 0) {
+      Op = 2;
+    } else if (End - C >= 2 && CompareMem (C, "wr", 2) == 0) {
+      Op = 3;
+    } else if (End - C >= 6 && CompareMem (C, "clkoff", 6) == 0) {
+      Op = 7;
+    } else if (End - C >= 3 && CompareMem (C, "clk", 3) == 0) {
+      Op = 5;
+    } else if (End - C >= 4 && CompareMem (C, "tone", 4) == 0) {
+      Op = 6;
+    } else if (End - C >= 3 && CompareMem (C, "off", 3) == 0) {
+      Op = 4;
+    }
+    while (C < End && *C != ' ') {
+      C++;
+    }
+    A1 = ParseNum (&C, End);
+    B1 = ParseNum (&C, End);
+    C1 = ParseNum (&C, End);
+    Rc = AudioDo (Op, A1, B1, C1, Out);
     K += Hex (Line + K, (UINT32)Rc, 8);
     for (I = 0; I < 4; I++) {
       Line[K++] = ' ';

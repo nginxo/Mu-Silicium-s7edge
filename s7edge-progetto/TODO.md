@@ -31,7 +31,7 @@ Stato di partenza: USB+adb, UFS lettura ~480 MiB/s, microSD lettura 22,5 MB/s / 
 | 7 | **Touchscreen in UEFI** (driver sec_ts gia' scritto per Linux nel progetto pmOS) | input per il menu | B |
 | 8 | **USB**: oggi solo gadget ADB; aggiungere RNDIS/mass storage e/o USB host | trasferimento rapido, tastiera | B |
 | 9 | **Batteria e carica** (PMIC/MAX77854): stato e limiti | evitare di scaricare/danneggiare in test lunghi | C |
-| 10 | **Audio** (codec Cirrus CS47L91 + ABOX/I2S, solo analisi in vault\06) | molte ore di lavoro | C |
+| 10 | **Audio**: codec CS47L91 acceso e tono 1 kHz su OUT3L/auricolare (`aud`, vault\06; volume max 20%). Mancano: conferma d'ascolto, altoparlante (amp esterno su SPKDAT1), I2S/ABOX per audio vero, driver Windows | molte ore di lavoro | B |
 | 11 | **Hotplug/card detect della microSD** (gpa1[5]) | oggi la scheda va presente all'avvio | C |
 | 12 | **Scrittura su UFS** per installare sulla memoria interna | SOLO con OK esplicito dell'utente e dopo backup (mai EFS/CPEFS/modem/bootloader) | C |
 | 13 | Driver di storage **per Windows** (UFS Exynos / DWMMC): non esistono | WinPE in RAM ne puo' fare a meno | C |

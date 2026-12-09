@@ -260,6 +260,8 @@ TouchKeyLed (
   return R;
 }
 
+VOID AudioRestore (VOID);
+
 // Put the SD rails back to the state S-Boot leaves them in (S-Boot may stall otherwise).
 VOID SdPinRestore (VOID);
 
@@ -268,6 +270,7 @@ SdRailsOff (
   VOID
   )
 {
+  AudioRestore ();   // il reset del codec audio torna com'era (attivo)
   if (mSavedN == 0) {
     return;   // no pin was ever touched: nothing to give back
   }

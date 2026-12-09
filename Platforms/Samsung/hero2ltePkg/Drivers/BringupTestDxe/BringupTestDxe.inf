@@ -12,6 +12,7 @@
   Hsi2c.c
   TouchKey.c
   Ufs.c
+  Audio.c
   Sd.c
 
 [Packages]
