@@ -311,8 +311,9 @@ AmpOn (
     return 0xE0000030 | Ver;                    // l'amplificatore non risponde
   }
   AmpWr (0x38, 0x00);                           // GLOBAL_ENABLE off
-  AmpWr (0x20, 0x02);                           // FORMAT: ritardo I2S
-  AmpWr (0x21, 0xC8);                           // TDM slot
+  AmpWr (0x20, 0x40 | 0x02);                    // FORMAT: slot da 16 bit (CHANSZ_16) + ritardo I2S
+  AmpWr (0x21, 0xC0);                           // TDM slot (registers-of-amp del dts: 0x21 = 0xC0, applicato dopo il probe)
+  AmpWr (0x1F, 0x00);                           // registers-of-amp: 0x1F = 0x00
   AmpWr (0x27, 0xFF);
   AmpWr (0x28, 0xFF);
   AmpWr (0x29, 0xFF);
@@ -321,8 +322,9 @@ AmpOn (
   AmpWr (0x2D, 0x60 | 0x14);                    // ingresso = somma/2 dei due canali, guadagno 0x14
   AmpWr (0x2F, 0x00);                           // SPK_AMP (registers-of-amp del dts)
   AmpWr (0x34, 0x12);                           // ALC
-  AmpUpd (0x1A, 0x40, 0x40);                    // clock dal BCLK (set_slave)
-  AmpUpd (0x1B, 0x0F, 0x00);                    // slave, BCLK/LRCLK = 32
+  AmpUpd (0x1A, 0x4F, 0x40 | 6);                // clock dal BCLK (set_slave) + MDLL x8 (set_clock: 1,536 MHz x 8 = 12,288 MHz)
+  AmpUpd (0x1B, 0xFF, 8U << 4);                 // DAI_SR = 8 (48 kHz), slave, BCLK/LRCLK = 32
+  AmpUpd (0x35, 0x80, 0x00);                    // BST_SYNC per 48 kHz
   AmpWr (0x36, 0x80 | 0x10 | 0x03);             // BST_EN + SPK_EN + ADC V/I mon
   AmpWr (0x37, 0x00);                           // boost 8,5 V
   AmpWr (0x3A, 0xF8);
@@ -345,11 +347,24 @@ AmpOff (
   }
 }
 
-// Tono sul canale PDM SPKDAT1 (OUT5L) del codec, verso il MAX98506.
-#define R_PDM_SPK1_CTRL_1   0x490
-#define R_OUT5LMIX_SRC      0x6C0
-#define R_OUT5LMIX_VOL      0x6C1
-#define R_DAC_VOL_5L        0x431
+// Tono sull'altoparlante: AIF4 del codec (I2S master, 48 kHz, frame da 32 bit = BCLK 1,536 MHz) verso il MAX98506
+// (link "codec-dsm" del machine driver Samsung: moon-aif4 <-> max98506-aif1, I2S, amp slave).
+// NOTA: il link PDM (SPKDAT1) del driver Samsung e' dentro CONFIG_SND_SAMSUNG_PDM_EXT_AMP e vale per il MAX98512, non per questo telefono.
+#define R_AIF4_BCLK_CTRL    0x5A0
+#define R_AIF4_TX_PIN_CTRL  0x5A1
+#define R_AIF4_RX_PIN_CTRL  0x5A2
+#define R_AIF4_RATE_CTRL    0x5A3
+#define R_AIF4_FORMAT       0x5A4
+#define R_AIF4_RX_BCLK_RATE 0x5A6
+#define R_AIF4_FRAME_CTRL_1 0x5A7
+#define R_AIF4_FRAME_CTRL_2 0x5A8
+#define R_AIF4_TX_ENABLES   0x5B9
+#define R_AIF4TX1MIX_SRC    0x7A0
+#define R_AIF4TX1MIX_VOL    0x7A1
+#define R_AIF4TX2MIX_SRC    0x7A8
+#define R_AIF4TX2MIX_VOL    0x7A9
+#define R_GPIO27_CTRL_1     0x1734   // AIF4TXDAT (default 0x2001 = GPIO, 0xF000 = input)
+#define R_GPIO30_CTRL_2     0x173B   // fino a AIF4LRCLK (GPIO30): dal dtsi serve 0x2000 / 0x6000
 
 STATIC
 VOID
@@ -358,9 +373,9 @@ SpkToneOff (
   )
 {
   Wr (R_TONE_GEN_1, 0);
-  Upd (R_OUTPUT_ENABLES_1, 0x0300, 0);          // OUT5L/R spenti
-  Wr (R_DAC_VOL_5L, 0x0300);
-  Wr (R_OUT5LMIX_SRC, 0);
+  Wr (R_AIF4_TX_ENABLES, 0);
+  Wr (R_AIF4TX1MIX_SRC, 0);
+  Wr (R_AIF4TX2MIX_SRC, 0);
 }
 
 STATIC
@@ -369,13 +384,28 @@ SpkToneOn (
   IN UINT32 Pct
   )
 {
+  UINT32 Vol = DacVolFromPct (Pct);              // stessa scala: 0x80 = 0 dB, 2 passi per dB
+  UINT32 Reg;
+
   SpkToneOff ();
-  Wr (R_OUT5LMIX_SRC, 0x04);
-  Wr (R_OUT5LMIX_VOL, MIX_VOL_SAFE);
-  Wr (R_DAC_VOL_5L, 0x0200 | DacVolFromPct (Pct));
-  Upd (R_PDM_SPK1_CTRL_1, 0x3000, 0);           // SPK1L/R non muti
-  Upd (R_OUTPUT_ENABLES_1, 0x0200, 0x0200);     // OUT5L_ENA
-  gBS->Stall (40000);
+  for (Reg = R_GPIO27_CTRL_1; Reg < R_GPIO30_CTRL_2; Reg += 2) {
+    Wr (Reg, 0x2000);                            // GP_FN = 0 (funzione AIF4 su GPIO27..30)
+    Wr (Reg + 1, 0x6000);                        // GP_DIR = 0 (uscita, come in exynos8890-sound-cs47l91.dtsi)
+  }
+  Upd (R_AIF4_RATE_CTRL, 0xF800, 0);             // AIF4 su SYSCLK_1 (48 kHz)
+  Upd (R_AIF4_BCLK_CTRL, 0x00BF, 0x20 | 11);     // BCLK master, frequenza indice 11 = 1,536 MHz, non invertito
+  Upd (R_AIF4_TX_PIN_CTRL, 0x0005, 0x0001);      // LRCLK master, non invertito
+  Upd (R_AIF4_RX_PIN_CTRL, 0x0005, 0x0001);
+  Upd (R_AIF4_FORMAT, 0x0007, 2);                // I2S
+  Upd (R_AIF4_RX_BCLK_RATE, 0x1FFF, 32);         // 32 BCLK per frame
+  Upd (R_AIF4_FRAME_CTRL_1, 0x3FFF, 0x1010);     // TX: 16 bit, slot da 16
+  Upd (R_AIF4_FRAME_CTRL_2, 0x3FFF, 0x1010);     // RX: 16 bit, slot da 16
+  Wr (R_AIF4TX1MIX_SRC, 0x04);                   // tono -> AIF4 TX1 (slot sinistro)
+  Wr (R_AIF4TX1MIX_VOL, Vol);
+  Wr (R_AIF4TX2MIX_SRC, 0x04);                   // e TX2 (slot destro): l'amp somma e dimezza i due canali
+  Wr (R_AIF4TX2MIX_VOL, Vol);
+  Wr (R_AIF4_TX_ENABLES, 0x0003);                // AIF4TX1 + AIF4TX2
+  gBS->Stall (10000);
   Wr (R_TONE_GEN_1, 0x0001);
 }
 
@@ -547,7 +577,7 @@ AudioDo (
         gBS->Stall (1000);
       }
       Out[0] = AmpRd (0x38);
-      Out[1] = Rd (0x406);                       // RAW_OUTPUT_STATUS_1 (OUT5L = bit 9)
+      Out[1] = Rd (R_AIF4_TX_ENABLES);
       Out[2] = AmpRd (0x03) | (AmpRd (0x04) << 8);   // LIVE_STATUS1/2 dell'amplificatore
       if (C == 0) {                              // C != 0: lascia acceso, per leggere i registri (poi aud off)
         SpkToneOff ();
