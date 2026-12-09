@@ -50,3 +50,10 @@ Comandi `adb shell aud ...` (numeri esadecimali; risposta = codice + 4 valori; c
 Verificato: stato dopo `tone 1`: OUTPUT_ENABLES 0x400 = 0x20, RAW_OUTPUT_STATUS 0x406 = 0x20 (OUT3L attiva), SAMPLE_RATE_1_STATUS 0x10A = 3 (48 kHz), TONE 0x20 = 1, mixer 0x6A0 sorgente 0x04.
 NON verificato: che esca davvero suono. Il microfono Fifine non ha rilevato 1 kHz (ronzio ambiente 200-350 Hz): serve qualcuno che ascolti l'auricolare (in alto, vicino alla fotocamera frontale). HP_CTRL_3L/EDRE non toccati.
 Altoparlante principale: NON e' pilotato dal codec ma da un amplificatore esterno (lucky_external_amp) alimentato in digitale da SPKDAT1: serve ancora capire quale amp (probabile MAX98505/06) e il suo I2C. Windows: nessun driver (Windows non parte ancora).
+
+### Modalita' di uscita di `aud tone 1 PCT MODO` (boot-t77.img) - 10 dic, esito interno
+- MODO 0 = OUT3L; MODO 1 = OUT3L + OUT3R in fase: stato RAW_OUTPUT_STATUS_1 (0x406) = 0x20 / 0x30 -> uscite ATTIVE.
+- MODO 2 = OUT1 mono + EP_SEL (EPOUT); MODO 3 = OUT1 L+R (cuffie): 0x406 resta 0 e EP_SEL/MONO non restano scritti -> strada non funzionante senza altri passi (clamp HPDET di OUT1?).
+- L'utente NON ha sentito suono dall'auricolare con il MODO 0 (9-10 dic, 20%). Ipotesi: l'auricolare e' un carico a ponte tra HPOUT3L e HPOUT3R (il machine driver Samsung collega RCV a entrambi): serve L/R in controfase o modalita' mono-BTL; con L+R in fase la differenza e' zero. Non ci sono i mixer_paths Android nei backup: da provare a orecchio.
+- Prova d'ascolto consigliata (avvicinare la parte ALTA del telefono all'orecchio): `.\strumenti\telefono\usbrun3.ps1 -Image boot-t77.img -Settle 12 -Commands "aud init;aud clk 0;aud tone 1 20 0;wait 6;aud tone 1 20 1;wait 6;aud tone 0;aud off"` (6 s modo 0, poi 6 s modo 1).
+- Le registrazioni del microfono PC sono inutili e invasive (il microfono era in uso): non usarle.

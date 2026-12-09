@@ -205,19 +205,20 @@ ClockOn (
   return (Rd (0x1881) >> 8) & 1;                          // 1 = FLL1 agganciato
 }
 
-// Tono interno del codec (1 kHz) sull'auricolare (HPOUT3L). Pct e' il volume richiesto, tagliato a 20.
-STATIC
-VOID
-ToneOn (
-  IN UINT32 Pct
-  )
-{
-  Wr (R_OUT3LMIX_SRC, 0x04);
-  Wr (R_OUT3LMIX_VOL, MIX_VOL_SAFE);
-  Wr (R_DAC_VOL_3L, 0x0200 | DacVolFromPct (Pct));   // VU + volume limitato, MUTE = 0
-  Upd (R_OUTPUT_ENABLES_1, 0x0020, 0x0020);          // OUT3L_ENA
-  Wr (R_TONE_GEN_1, 0x0001);                         // TONE1_ENA
-}
+// Tono interno del codec (1 kHz). Pct e' il volume richiesto, tagliato a 20. Mode sceglie l'uscita:
+//   0 = OUT3L (HPOUT3L)            1 = OUT3L + OUT3R (L e R in fase)
+//   2 = OUT1 mono + EP_SEL (EPOUT, uscita auricolare del codec)      3 = OUT1 L+R (cuffie)
+// Tutti i DAC usati ricevono lo stesso volume limitato.
+#define R_OUT1LMIX_SRC      0x680
+#define R_OUT1LMIX_VOL      0x681
+#define R_OUT1RMIX_SRC      0x688
+#define R_OUT1RMIX_VOL      0x689
+#define R_OUT3RMIX_SRC      0x6A8
+#define R_OUT3RMIX_VOL      0x6A9
+#define R_DAC_VOL_1L        0x411
+#define R_DAC_VOL_1R        0x415
+#define R_DAC_VOL_3R        0x425
+#define R_OUTPATH_1         0x412    // OUT1_MONO = bit 12
 
 STATIC
 VOID
@@ -226,9 +227,56 @@ ToneOff (
   )
 {
   Wr (R_TONE_GEN_1, 0);
-  Wr (R_DAC_VOL_3L, 0x0200 | 0x0100);                // muto
-  Upd (R_OUTPUT_ENABLES_1, 0x0020, 0);
+  Upd (R_OUTPUT_ENABLES_1, 0x8000 | 0x00F0 | 0x0030 | 0x000C, 0);   // EP_SEL, OUT1L/R, OUT3L/R, (OUT2L/R) spenti
+  Wr (R_DAC_VOL_3L, 0x0300);                          // muto + VU
+  Wr (R_DAC_VOL_3R, 0x0300);
+  Wr (R_DAC_VOL_1L, 0x0300);
+  Wr (R_DAC_VOL_1R, 0x0300);
+  Upd (R_OUTPATH_1, 0x1000, 0);
   Wr (R_OUT3LMIX_SRC, 0);
+  Wr (R_OUT3RMIX_SRC, 0);
+  Wr (R_OUT1LMIX_SRC, 0);
+  Wr (R_OUT1RMIX_SRC, 0);
+}
+
+STATIC
+VOID
+ToneOn (
+  IN UINT32 Pct,
+  IN UINT32 Mode
+  )
+{
+  UINT32 Vol = 0x0200 | DacVolFromPct (Pct);         // VU + volume limitato, MUTE = 0
+
+  ToneOff ();
+  if (Mode == 0 || Mode == 1) {
+    Wr (R_OUT3LMIX_SRC, 0x04);
+    Wr (R_OUT3LMIX_VOL, MIX_VOL_SAFE);
+    Wr (R_DAC_VOL_3L, Vol);
+    Upd (R_OUTPUT_ENABLES_1, 0x0020, 0x0020);        // OUT3L_ENA
+    if (Mode == 1) {
+      Wr (R_OUT3RMIX_SRC, 0x04);
+      Wr (R_OUT3RMIX_VOL, MIX_VOL_SAFE);
+      Wr (R_DAC_VOL_3R, Vol);
+      Upd (R_OUTPUT_ENABLES_1, 0x0010, 0x0010);      // OUT3R_ENA
+    }
+  } else {
+    Wr (R_OUT1LMIX_SRC, 0x04);
+    Wr (R_OUT1LMIX_VOL, MIX_VOL_SAFE);
+    Wr (R_DAC_VOL_1L, Vol);
+    if (Mode == 2) {
+      Upd (R_OUTPATH_1, 0x1000, 0x1000);             // OUT1_MONO
+      Upd (R_OUTPUT_ENABLES_1, 0x8000, 0x8000);      // EP_SEL: OUT1 verso EPOUT
+      Upd (R_OUTPUT_ENABLES_1, 0x0080, 0x0080);      // OUT1L_ENA
+    } else {
+      Wr (R_OUT1RMIX_SRC, 0x04);
+      Wr (R_OUT1RMIX_VOL, MIX_VOL_SAFE);
+      Wr (R_DAC_VOL_1R, Vol);
+      Upd (R_OUTPUT_ENABLES_1, 0x00C0, 0x00C0);      // OUT1L_ENA + OUT1R_ENA
+    }
+  }
+  gBS->Stall (40000);                                // sequenza di abilitazione delle uscite HP (~34 ms)
+  Wr (R_TONE_GEN_1, 0x0001);                         // TONE1_ENA
 }
 
 // Rimette pin e reset come li ha lasciati S-Boot (reset del codec attivo). Chiamata prima di ogni riavvio.
@@ -335,16 +383,16 @@ AudioDo (
       Out[2] = Rd (0x1880);                      // IRQ1_RAW_STATUS_1 (bit 7 = BOOT_DONE)
       Out[3] = Rd (0x1881);                      // IRQ1_RAW_STATUS_2 (bit 8 = FLL1_LOCK)
       return 0;
-    case 6:                                      // tone A=1 acceso / 0 spento, B = volume % (max 20)
+    case 6:                                      // tone A=1 acceso / 0 spento, B = volume % (max 20), C = modo uscita 0..3
       if (A != 0) {
-        ToneOn (B == 0 ? AUDIO_VOL_MAX_PCT : B);
+        ToneOn (B == 0 ? AUDIO_VOL_MAX_PCT : B, C);
       } else {
         ToneOff ();
       }
       Out[0] = Rd (R_OUTPUT_ENABLES_1);
-      Out[1] = Rd (R_DAC_VOL_3L);
+      Out[1] = Rd (R_DAC_VOL_3L) | (Rd (R_DAC_VOL_1L) << 16);
       Out[2] = Rd (R_TONE_GEN_1);
-      Out[3] = Rd (R_OUT3LMIX_SRC);
+      Out[3] = Rd (0x406);                       // RAW_OUTPUT_STATUS_1
       return 0;
     case 7:                                      // clkoff
       ToneOff ();
