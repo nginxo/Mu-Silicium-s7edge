@@ -19,7 +19,7 @@
 #include <Library/IoLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 
-#define AUDIO_VOL_MAX_PCT   20
+#define AUDIO_VOL_MAX_PCT   100    // l'utente ha autorizzato fino al 100% (10 dic 2026); era 20 per le prime prove
 
 #define SPI_CON   0x14CC00A0UL     // gpe2
 #define SPI_DAT   0x14CC00A4UL
@@ -38,6 +38,11 @@
 #define PMU_DEBUG_MCLK_ON   0x00001F00UL
 
 INTN BitI2cRead (UINT32 Bus, UINT8 Addr, UINT8 Reg, UINT8 *Out, UINT32 Len);
+INTN BitI2cWrite (UINT32 Bus, UINT8 Addr, UINT8 Reg, UINT8 Val);
+
+// Amplificatore altoparlante principale: MAX98506 a 0x31 sul bus I2C a bit-bang 4 (gpd1[0]=SDA, gpd1[1]=SCL).
+#define AMP_BUS   4
+#define AMP_ADDR  0x31
 
 STATIC BOOLEAN mInit;
 STATIC UINT32  mSavedSpiCon;
@@ -146,6 +151,10 @@ DacVolFromPct (
   if (Pct > AUDIO_VOL_MAX_PCT) {
     Pct = AUDIO_VOL_MAX_PCT;
   }
+  if (Pct >= 100) return 0x80;             // 0 dB
+  if (Pct >= 70) return 0x78;              // -4 dB
+  if (Pct >= 50) return 0x74;              // -6 dB
+  if (Pct >= 30) return 0x6C;              // -10 dB
   if (Pct >= 20) return DAC_VOL_20PCT;     // -14 dB
   if (Pct >= 10) return 0x58;              // -20 dB
   if (Pct >= 5)  return 0x4C;              // -26 dB
@@ -283,12 +292,100 @@ ToneOn (
   Wr (R_TONE_GEN_1, 0x0001);                         // TONE1_ENA
 }
 
+STATIC UINT8 AmpRd (UINT8 Reg) { UINT8 V = 0xEE; BitI2cRead (AMP_BUS, AMP_ADDR, Reg, &V, 1); return V; }
+STATIC VOID  AmpWr (UINT8 Reg, UINT8 Val) { BitI2cWrite (AMP_BUS, AMP_ADDR, Reg, Val); }
+STATIC VOID  AmpUpd (UINT8 Reg, UINT8 Mask, UINT8 Val) { AmpWr (Reg, (UINT8)((AmpRd (Reg) & ~Mask) | (Val & Mask))); }
+
+STATIC BOOLEAN mAmpOn;
+
+// Sequenza del driver Samsung max98506.c (probe + set_slave + __max98506_spk_enable), amplificatore singolo, gain 0x14.
+STATIC
+UINT32
+AmpOn (
+  VOID
+  )
+{
+  UINT8 Ver = AmpRd (0xFF);
+
+  if (Ver != 0x80 && Ver != 0x50 && Ver != 0x40) {
+    return 0xE0000030 | Ver;                    // l'amplificatore non risponde
+  }
+  AmpWr (0x38, 0x00);                           // GLOBAL_ENABLE off
+  AmpWr (0x20, 0x02);                           // FORMAT: ritardo I2S
+  AmpWr (0x21, 0xC8);                           // TDM slot
+  AmpWr (0x27, 0xFF);
+  AmpWr (0x28, 0xFF);
+  AmpWr (0x29, 0xFF);
+  AmpWr (0x2A, 0xF0);
+  AmpWr (0x2C, 0xD9);                           // filtri
+  AmpWr (0x2D, 0x60 | 0x14);                    // ingresso = somma/2 dei due canali, guadagno 0x14
+  AmpWr (0x2F, 0x00);                           // SPK_AMP (registers-of-amp del dts)
+  AmpWr (0x34, 0x12);                           // ALC
+  AmpUpd (0x1A, 0x40, 0x40);                    // clock dal BCLK (set_slave)
+  AmpUpd (0x1B, 0x0F, 0x00);                    // slave, BCLK/LRCLK = 32
+  AmpWr (0x36, 0x80 | 0x10 | 0x03);             // BST_EN + SPK_EN + ADC V/I mon
+  AmpWr (0x37, 0x00);                           // boost 8,5 V
+  AmpWr (0x3A, 0xF8);
+  gBS->Stall (2000);
+  AmpWr (0x38, 0x80);                           // GLOBAL_ENABLE
+  gBS->Stall (5000);
+  mAmpOn = TRUE;
+  return 0;
+}
+
+STATIC
+VOID
+AmpOff (
+  VOID
+  )
+{
+  if (mAmpOn) {
+    AmpWr (0x38, 0x00);
+    mAmpOn = FALSE;
+  }
+}
+
+// Tono sul canale PDM SPKDAT1 (OUT5L) del codec, verso il MAX98506.
+#define R_PDM_SPK1_CTRL_1   0x490
+#define R_OUT5LMIX_SRC      0x6C0
+#define R_OUT5LMIX_VOL      0x6C1
+#define R_DAC_VOL_5L        0x431
+
+STATIC
+VOID
+SpkToneOff (
+  VOID
+  )
+{
+  Wr (R_TONE_GEN_1, 0);
+  Upd (R_OUTPUT_ENABLES_1, 0x0300, 0);          // OUT5L/R spenti
+  Wr (R_DAC_VOL_5L, 0x0300);
+  Wr (R_OUT5LMIX_SRC, 0);
+}
+
+STATIC
+VOID
+SpkToneOn (
+  IN UINT32 Pct
+  )
+{
+  SpkToneOff ();
+  Wr (R_OUT5LMIX_SRC, 0x04);
+  Wr (R_OUT5LMIX_VOL, MIX_VOL_SAFE);
+  Wr (R_DAC_VOL_5L, 0x0200 | DacVolFromPct (Pct));
+  Upd (R_PDM_SPK1_CTRL_1, 0x3000, 0);           // SPK1L/R non muti
+  Upd (R_OUTPUT_ENABLES_1, 0x0200, 0x0200);     // OUT5L_ENA
+  gBS->Stall (40000);
+  Wr (R_TONE_GEN_1, 0x0001);
+}
+
 // Rimette pin e reset come li ha lasciati S-Boot (reset del codec attivo). Chiamata prima di ogni riavvio.
 VOID
 AudioRestore (
   VOID
   )
 {
+  AmpOff ();
   if (!mInit) {
     return;
   }
@@ -424,6 +521,38 @@ AudioDo (
       }
       ToneOff ();
       Out[0] = Ms;
+      return 0;
+    }
+    case 9:                                      // amp: configura il MAX98506. Out0 = esito, Out1 = R036, Out2 = R038, Out3 = R1A|R1B<<8
+      Out[0] = AmpOn ();
+      Out[1] = AmpRd (0x36);
+      Out[2] = AmpRd (0x38);
+      Out[3] = AmpRd (0x1A) | (AmpRd (0x1B) << 8);
+      return (Out[0] == 0) ? 0 : (INTN)Out[0];
+    case 10: {                                   // spk: A = ms (max 5000), B = volume % (default 20). Init clock + amp + tono su SPKDAT1.
+      UINT32 Ms = (A == 0) ? 500 : (A > 5000 ? 5000 : A);
+      UINT32 R;
+
+      if (!mClkOn && ClockOn (0) == 0) {
+        return (INTN)0xE0000020;
+      }
+      if (!mAmpOn) {
+        R = AmpOn ();
+        if (R != 0) {
+          return (INTN)R;
+        }
+      }
+      SpkToneOn (B == 0 ? 20 : B);
+      for (R = 0; R < Ms; R++) {
+        gBS->Stall (1000);
+      }
+      Out[0] = AmpRd (0x38);
+      Out[1] = Rd (0x406);                       // RAW_OUTPUT_STATUS_1 (OUT5L = bit 9)
+      Out[2] = AmpRd (0x03) | (AmpRd (0x04) << 8);   // LIVE_STATUS1/2 dell'amplificatore
+      if (C == 0) {                              // C != 0: lascia acceso, per leggere i registri (poi aud off)
+        SpkToneOff ();
+        AmpOff ();
+      }
       return 0;
     }
     case 7:                                      // clkoff

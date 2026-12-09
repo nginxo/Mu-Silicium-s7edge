@@ -64,3 +64,14 @@ Altoparlante principale: NON e' pilotato dal codec ma da un amplificatore estern
 - Comando pronto: `adb shell aud beep MS PCT` (MS e PCT in ESADECIMALE: 1000 = 4096 ms; MS max 0x1388 = 5000, PCT max 0x14 = 20 dec; se si mette 20 esadecimale vale 32 e viene tagliato a 20). Fa da solo init + clock + tono OUT3L + spegnimento del tono.
 - Modi 2 e 3 (OUT1/EPOUT) non funzionano; non servono.
 - Mancano: altoparlante principale (amp esterno su SPKDAT1, probabile MAX98505/06), audio vero (I2S/ABOX dall'AP: il codec da solo sa fare solo tono), frequenza del tono (1 kHz fisso), driver Windows (non esiste).
+
+## 10 dic 2026: ALTOPARLANTE PRINCIPALE - amplificatore MAX98506 trovato e acceso (boot-t84.img), suono DA CONFERMARE
+Dal dtsi vendor (exynos8890-hero2lte_eur_open_00.dts) e da sound/soc/codecs/max98506.c + samsung/lucky_arizona.c:
+- Amplificatore **MAX98506 @ I2C 0x31** su I2C a bit-bang: **gpd1[0]=SDA, gpd1[1]=SCL** (blocco GPIO PERIC0 0x136D0000, +0x040), aggiunto come **bus 4** in TouchKey.c (ir 4 0x31 0xff 1 = versione, risponde 0x80). Il secondo amp a 0x34 ("sub", interleave) NON risponde: non montato su questo modello.
+  Attenzione: ir/iw mascheravano il bus con & 3 (il bus 4 diventava 0 = MUIC): ora & 7 con controllo Bus >= 5.
+- gpa2[2] = "max98506_ctrl" e' un INGRESSO (probabile IRQ dell'amp), non un enable. gpa2[6] func 0xF = EINT. L'amp e' alimentato da S-Boot (R038 = 0 = spento ma risponde).
+- Percorso audio: codec **SPKDAT1** (PDM, = OUT5L/R del codec) -> MAX98506 (DAI link "codec-pdm-dsm"). Il link AIF4 -> amp ("codec-dsm") e' solo il monitor V/I. sysclk amp 12,288 MHz (OPCLK del codec), spk-gain 0x14.
+- Sequenza amp (da max98506_probe/set_slave/__spk_enable): R038=0; R020=0x02; R021=0xC8; R027-29=0xFF; R02A=0xF0; R02C=0xD9; R02D=0x60|gain(0x14); R02F=0x00; R034=0x12; R01A|=0x40 (clock da BCLK); R01B&=~0x0F; R036=0x93 (BST_EN|SPK_EN|V/I mon); R037=0x00; R03A=0xF8; poi R038=0x80 (GLOBAL_ENABLE). Letti dopo: R036=0x93, R038=0x80, R01A=0x40, R01B=0x00.
+- Lato codec per ud spk MS PCT [1=lascia acceso] (esadecimale): OUT5LMIX_INPUT_1 (0x6C0)=0x04 tono, 0x6C1=0x80, DAC_VOL_5L 0x431 con il volume, PDM_SPK1_CTRL_1 0x490 muti tolti, OUTPUT_ENABLES_1 0x400 |= 0x200. Con tono acceso: 0x400=0x200, OUTPUT_STATUS_1 0x401=0x200 (OUT5L attiva).
+- DUBBI APERTI: non e' certo che l'amp voglia il segnale come lo diamo (PDM con BCLK/clock dal codec? il driver Samsung non ha una modalita' PDM esplicita); OPCLK del codec non configurato; SPKCLK/SPKDAT1 e rate PDM non toccati. Se non si sente nulla: provare OPCLK 12,288 MHz dal FLL, MAX98506 R01A/R01B/R020 alternativi, o la modalita' I2S da AIF4/AIF1.
+- `aud amp` = solo configurazione amp; `aud spk MS PCT` = tono sull'altoparlante (default 20%).

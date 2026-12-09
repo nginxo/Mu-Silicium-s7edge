@@ -19,11 +19,12 @@ typedef struct {
   UINT32 Scl;
 } BITBUS;
 
-STATIC BITBUS mBus[4] = {
+STATIC BITBUS mBus[5] = {
   { 0x136D0040UL, 0x136D0044UL, 2, 3 },
   { 0x136D0040UL, 0x136D0044UL, 4, 5 },
   { 0x14CC0020UL, 0x14CC0024UL, 2, 3 },
-  { 0x105A0000UL, 0x105A0004UL, 0, 1 }
+  { 0x105A0000UL, 0x105A0004UL, 0, 1 },
+  { 0x136D0040UL, 0x136D0044UL, 0, 1 }      // 4: gpd1[0]=SDA gpd1[1]=SCL -> amplificatore MAX98506 a 0x31 (e 0x34)
 };
 
 STATIC UINTN  mSavedAddr[8];
@@ -167,7 +168,12 @@ BitI2cRead (
   UINT32 Len
   )
 {
-  BITBUS *B = &mBus[Bus];
+  BITBUS *B;
+
+  if (Bus >= 5) {
+    return -9;
+  }
+  B = &mBus[Bus];
   UINT32 I;
 
   Start (B);
@@ -203,7 +209,12 @@ BitI2cWrite (
   UINT8  Val
   )
 {
-  BITBUS *B = &mBus[Bus];
+  BITBUS *B;
+
+  if (Bus >= 5) {
+    return -9;
+  }
+  B = &mBus[Bus];
 
   Start (B);
   if (WriteByte (B, mTen ? (UINT8)(0xF0 | ((Addr >> 7) & 6)) : (UINT8)(Addr << 1)) == 0) {

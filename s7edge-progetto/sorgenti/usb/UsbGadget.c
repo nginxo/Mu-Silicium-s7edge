@@ -680,6 +680,10 @@ ShellCmd (
       Op = 3;
     } else if (End - C >= 4 && CompareMem (C, "beep", 4) == 0) {
       Op = 8;
+    } else if (End - C >= 3 && CompareMem (C, "amp", 3) == 0) {
+      Op = 9;
+    } else if (End - C >= 3 && CompareMem (C, "spk", 3) == 0) {
+      Op = 10;
     } else if (End - C >= 6 && CompareMem (C, "clkoff", 6) == 0) {
       Op = 7;
     } else if (End - C >= 3 && CompareMem (C, "clk", 3) == 0) {
@@ -786,7 +790,7 @@ ShellCmd (
     if (N == 0 || N > 16) {
       N = 1;
     }
-    Rc = BitI2cRead (Bus & 3, (UINT8)Ad, (UINT8)Rg, Buf, N);
+    Rc = BitI2cRead (Bus & 7, (UINT8)Ad, (UINT8)Rg, Buf, N);
     {
       UINT32 K = 0;
       K += Hex (Line + K, (UINT32)Rc, 8);
@@ -809,7 +813,7 @@ ShellCmd (
     Ad  = ParseNum (&C, End);
     Rg  = ParseNum (&C, End);
     V   = ParseNum (&C, End);
-    Rc  = BitI2cWrite (Bus & 3, (UINT8)Ad, (UINT8)Rg, (UINT8)V);
+    Rc  = BitI2cWrite (Bus & 7, (UINT8)Ad, (UINT8)Rg, (UINT8)V);
     {
       UINT32 K = 0;
       K += Hex (Line + K, (UINT32)Rc, 8);
