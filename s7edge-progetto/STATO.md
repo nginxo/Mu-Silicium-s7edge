@@ -1,18 +1,18 @@
 # STATO (9 dicembre 2026, sera) — LEGGERE PER PRIMO, poi vault\00-INDICE.md
 
-## NUOVO (9 dic, sera): SCHERMO DI DEBUG A TESTO (boot-t70.img = ULTIMA; sostituisce le cifre a 7 segmenti)
-Ogni valore e' scritto con etichetta + spiegazione in italiano (USB, MUIC, ADB, fps, tasti, luci, timer, cntfrq). Sorgenti: `sorgenti\piattaforma\BringupTest.c` + `DbgFont.h`
+## NUOVO (9 dic, sera): SCHERMO DI DEBUG A TESTO (boot-t71.img = ULTIMA; sostituisce le cifre a 7 segmenti)
+Solo righe `nome: valore` (nome = registro/campo, valore grezzo + al massimo una decodifica breve tipo `RUN ok`, `speed HS`), niente frasi: SYS, USB, DISPLAY, KEYS, TOUCHKEY LED. Sorgenti: `sorgenti\piattaforma\BringupTest.c` + `DbgFont.h`
 (generato da `build\gen-font.py`); build-sd.sh li copia in WSL con `build\patch\patch-menu.py`. Versione vecchia: `archivio\piattaforma-vecchi\`.
 - Il testo e' un documento unico, a capo automatico, mostrato a schermate. Vol Giu/Su = schermata dopo/prima; Power = dimensione testo 3/4/6 (TASTI NON ANCORA PROVATI CON LE DITA).
 - Da PC: `adb shell "page N"` (schermata N, da 1; numeri in esadecimale come gli altri comandi) e `adb shell "scale N"` (3..8).
 - PER LEGGERE CON LA WEBCAM: `scale 6` (a scala 3-4 le aste sono piu' sottili di 1 pixel nella foto e non si leggono; a scala 6 si legge, un po' sfocato).
-  Esempio: `.\strumenti\telefono\usbrun3.ps1 -Image boot-t70.img -Settle 14 -Commands "scale 6;wait 2;page 1;wait 2.5;photo;page 2;wait 2.5;photo"` (a scala 6 sono 7 schermate).
+  Esempio: `.\strumenti\telefono\usbrun3.ps1 -Image boot-t71.img -Settle 14 -Commands "scale 6;wait 2;page 1;wait 2.5;photo;page 2;wait 2.5;photo"` (a scala 6 sono 2 schermate).
   `wait N` (secondi) e' un comando nuovo di usbrun3.ps1: serve perche' dopo `page`/`scale` le righe si ridisegnano a gruppi di 14 per tick (0,2 s).
 - Il BDS cancella lo schermo dopo l'avvio: per questo ogni 2 s tutte le righe vengono ridisegnate (senza, restavano solo le righe che cambiano).
 - Verificato in foto (scala 6): USB init A0000004 OK, HS 480 Mbit/s, collegamento ON, controller in funzione, MUIC CONTROL1 scritto e riletto 0x49,
   messaggi ADB contati, luci tasti accese 20-30 s poi spente (icone viste accese/spente), cntfrq_el0 = 0 (VUOTO, conferma l'errata).
   Il conteggio per secondo di tick (cntpct) sembra ~26.000.000 (cifre sfocate nella foto, da rileggere): sosterrebbe 26 MHz per Windows (TODO 1.3), ma e' una stima basata sul timer UEFI stesso.
-- Limite: una riga lunga puo' spezzarsi tra due schermate (la seconda parte compare senza etichetta).
+- Limite: una riga lunga puo' spezzarsi tra due schermate (la seconda parte compare senza nome).
 
 ## Mappa della cartella (riordinata 10 dic 2026) - vedi anche TODO.md per le cose da fare
 - `sorgenti\` driver (una cartella ciascuno): sd\Sd.c, ufs\Ufs.c, usb\UsbGadget.c, touchkey\TouchKey.c, i2c\Hsi2c.c; piattaforma\ = copia di riserva dei file che vivono solo in WSL.

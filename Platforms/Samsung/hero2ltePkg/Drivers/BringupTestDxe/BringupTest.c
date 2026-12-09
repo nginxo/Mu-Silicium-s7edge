@@ -44,7 +44,7 @@ STATIC BOOLEAN                           mKeyNotifyDone;
 STATIC EFI_EVENT                         mTimer;
 STATIC UINT32                            mTick;
 STATIC UINT32                            mKeyCount;
-STATIC CONST CHAR8                       *mLastKey = "nessuno ancora";
+STATIC CONST CHAR8                       *mLastKey = "-";
 STATIC UINT64                            mCntPrev;
 STATIC UINT32                            mCntPerSec;
 
@@ -459,80 +459,21 @@ ReadCntPct (
 // ---------------------------------------------------------------------------
 
 STATIC
-VOID
-PageHeader (
-  IN UINT32      Page,
-  IN CONST CHAR8 *Title
-  )
-{
-  if (Page != 0) {
-    Blank ();
-  }
-  Begin (); S ("SEZIONE "); Dec (Page + 1); S ("/3: "); S (Title); End ();
-  Blank ();
-}
-
-STATIC
-VOID
-Page1 (
-  VOID
-  )
-{
-  UINT64 Frq = ReadCntFrq ();
-  UINT32 Left;
-
-  PageHeader (0, "SISTEMA");
-
-  Begin (); S ("TEMPO DALL'AVVIO: "); Dec (mTick / 5); S (" s (tick "); Dec (mTick); S (")"); End ();
-  Ln ("  Un tick dura 0,2 s: lo schermo si aggiorna a ogni tick.");
-  Left = (mTick >= RECOVERY_AFTER_TICKS) ? 0 : (RECOVERY_AFTER_TICKS - mTick) / 5;
-  Begin (); S ("RIAVVIO AUTOMATICO IN TWRP FRA: "); Dec (Left); S (" s"); End ();
-  Ln ("  Dopo 300 s l'UEFI torna da solo in recovery. E' una");
-  Ln ("  rete di sicurezza voluta, non un errore.");
-  Blank ();
-
-  Begin (); S ("FREQUENZA CONTATORE ARM (cntfrq_el0): "); Dec ((UINT32)Frq); S (" Hz"); End ();
-  if (Frq == 0) {
-    Ln ("  VUOTO: il chip non dichiara la sua frequenza (errata).");
-    Ln ("  Windows ARM64 la richiede: probabile 26 MHz, da provare.");
-  } else {
-    Ln ("  Dichiarata dal chip: e' il valore da dare a Windows.");
-    Blank ();
-  }
-  Begin (); S ("CONTEGGIO ATTUALE (cntpct_el0, 32 bit bassi): 0x"); Hx (ReadCntPct (), 8); End ();
-  Begin (); S ("  Conteggi nell'ultimo secondo di tick: "); Dec (mCntPerSec); End ();
-  Ln ("  Se il timer UEFI e' esatto, questa e' la frequenza vera.");
-  Ln ("  Controllo: il quadrato deve cambiare ogni 1,0 s a cronometro.");
-  Blank ();
-
-  Begin ();
-  S ("SCHERMO: "); Dec (mGop->Mode->Info->HorizontalResolution); S (" x "); Dec (mGop->Mode->Info->VerticalResolution);
-  S (" pixel, "); Dec (mGop->Mode->Info->PixelsPerScanLine); S (" per riga");
-  End ();
-  Begin (); S ("  Memoria video a 0x"); Hx ((UINT64)(UINTN)mGop->Mode->FrameBufferBase, 8); S (": si disegna li' direttamente."); End ();
-  Blank ();
-
-  Ln ("MEMORIE (microSD, UFS): NON si avviano da sole.");
-  Ln ("  Si accendono da PC con adb shell: sd mount, ufs init");
-  Ln ("  (comandi in STATO.md). Qui non c'e' nulla da leggere.");
-}
-
-STATIC
 CONST CHAR8 *
 UsbInitText (
   IN UINT32 V
   )
 {
   switch (V) {
-    case 0:          return "non ancora avviato (parte al tick 20 = 4 s)";
-    case 0xA0000001: return "memoria allocata, avvio PHY in corso";
-    case 0xA0000002: return "controller resettato, configuro endpoint";
-    case 0xA0000003: return "endpoint pronti, manca solo l'avvio (RUN)";
-    case 0xA0000004: return "OK: controller AVVIATO, pronto per il PC";
-    case 0xE0000001: return "ERRORE: memoria per il controller non trovata";
-    case 0xE0000002: return "ERRORE: il reset del controller non finisce";
-    case 0xE0000004: return "ERRORE: il controller non parte (RUN)";
-    default:         return "valore sconosciuto";
+    case 0:          return "pending";
+    case 0xA0000001: return "mem ok";
+    case 0xA0000002: return "reset ok";
+    case 0xA0000003: return "ep ok";
+    case 0xA0000004: return "RUN ok";
+    case 0xE0000001: return "ERR mem";
+    case 0xE0000002: return "ERR reset";
+    case 0xE0000004: return "ERR run";
+    default:         return "?";
   }
 }
 
@@ -543,12 +484,12 @@ UsbSpeedText (
   )
 {
   switch (Dsts & 7) {
-    case 0:  return "HS 480 Mbit/s";
-    case 1:  return "FS 12 Mbit/s";
-    case 2:  return "LS 1,5 Mbit/s";
-    case 3:  return "FS 12 Mbit/s (clock 48 MHz)";
-    case 4:  return "SS 5 Gbit/s";
-    default: return "sconosciuta";
+    case 0:  return "HS";
+    case 1:  return "FS";
+    case 2:  return "LS";
+    case 3:  return "FS48";
+    case 4:  return "SS";
+    default: return "?";
   }
 }
 
@@ -559,15 +500,38 @@ UsbLinkText (
   )
 {
   switch ((Dsts >> 18) & 0xF) {
-    case 0:  return "ON (bus attivo col PC)";
-    case 2:  return "SLEEP L1 (pausa breve)";
-    case 3:  return "SUSPEND L2 (bus sospeso)";
-    case 4:  return "DISCONNESSO (nessun PC)";
-    case 5:  return "EARLY SUSPEND (niente traffico)";
-    case 14: return "RESET (il PC resetta il bus)";
-    case 15: return "RESUME (risveglio del bus)";
-    default: return "altro stato";
+    case 0:  return "ON";
+    case 2:  return "L1";
+    case 3:  return "L2";
+    case 4:  return "DISC";
+    case 5:  return "ESUSP";
+    case 14: return "RESET";
+    case 15: return "RESUME";
+    default: return "?";
   }
+}
+
+STATIC
+VOID
+Page1 (
+  VOID
+  )
+{
+  UINT64 Frq  = ReadCntFrq ();
+  UINT32 Left = (mTick >= RECOVERY_AFTER_TICKS) ? 0 : (RECOVERY_AFTER_TICKS - mTick) / 5;
+
+  Ln ("SYS");
+  Begin (); S ("tick: "); Dec (mTick); S ("  t: "); Dec (mTick / 5); S (" s"); End ();
+  Begin (); S ("reboot_recovery_in: "); Dec (Left); S (" s"); End ();
+  Begin (); S ("cntfrq_el0: "); Dec ((UINT32)Frq); S (" Hz"); End ();
+  Begin (); S ("cntpct_el0[31:0]: 0x"); Hx (ReadCntPct (), 8); End ();
+  Begin (); S ("cntpct_per_5tick: "); Dec (mCntPerSec); End ();
+  Begin ();
+  S ("fb: "); Dec (mGop->Mode->Info->HorizontalResolution); S ("x"); Dec (mGop->Mode->Info->VerticalResolution);
+  S (" stride "); Dec (mGop->Mode->Info->PixelsPerScanLine);
+  End ();
+  Begin (); S ("fb_base: 0x"); Hx ((UINT64)(UINTN)mGop->Mode->FrameBufferBase, 8); End ();
+  Ln ("sd, ufs: not started");
 }
 
 STATIC
@@ -576,90 +540,36 @@ Page2 (
   VOID
   )
 {
-  UINT32 V;
   UINT32 Dsts = gUsbDbg[1];
   UINT32 Pk   = gUsbDbg[4];
-  UINT32 Err  = gUsbDbg[9];
   UINT32 Muic = gUsbDbg[14];
-  UINT32 I;
   UINT32 Cmd  = gAdbLastCmd;
+  UINT32 I;
+  UINT32 Ph   = (Pk >> 16) & 0xFF;
 
-  PageHeader (1, "USB E ADB");
-
-  Begin (); S ("USB, AVVIO CONTROLLER: 0x"); Hx (gUsbDbg[0], 8); End ();
-  Begin (); S ("  "); S (UsbInitText (gUsbDbg[0])); End ();
-
-  Begin (); S ("BUS USB (registro DSTS = 0x"); Hx (Dsts, 8); S (")"); End ();
-  Begin (); S ("  velocita': "); S (UsbSpeedText (Dsts)); End ();
-  Begin (); S ("  collegamento: "); S (UsbLinkText (Dsts)); End ();
-  Begin (); S ("  controller: "); S ((Dsts & (1U << 22)) != 0 ? "FERMO (halted)" : "in funzione"); End ();
-  Ln ("  (velocita' e collegamento valgono dopo il reset del PC)");
   Blank ();
-
-  Begin (); S ("EVENTI USB RICEVUTI: "); Dec (gUsbDbg[3]); End ();
-  Ln ("  Ogni reset, setup o trasferimento ne conta uno. Se resta");
-  Ln ("  a 0 il PC non sta parlando col telefono.");
-  Begin (); S ("ULTIMI 8 CODICI: "); Hx (gUsbDbg[7], 8); S (" "); Hx (gUsbDbg[8], 8); S (" (nuovo a destra)"); End ();
-  Ln ("  Dx = evento bus: D1 reset, D2 connesso, D3 link.");
-  Ln ("  Altri: 1a cifra = endpoint; 2a: 1 = fine trasferimento,");
-  Ln ("  3 = endpoint in attesa di dati.");
-  Blank ();
-
-  Begin (); S ("PC HA CONFIGURATO IL TELEFONO: "); S ((Pk & 1) != 0 ? "SI" : "NO"); End ();
-  V = (Pk >> 16) & 0xFF;
+  Ln ("USB");
+  Begin (); S ("init: 0x"); Hx (gUsbDbg[0], 8); S (" "); S (UsbInitText (gUsbDbg[0])); End ();
   Begin ();
-  S ("  fase del canale di controllo (ep0): ");
-  S (V == 0 ? "attesa SETUP" : (V == 1 ? "DATI" : "STATO"));
+  S ("DSTS: 0x"); Hx (Dsts, 8); S (" speed "); S (UsbSpeedText (Dsts)); S (" link "); S (UsbLinkText (Dsts));
+  S (" halt "); Dec ((Dsts >> 22) & 1);
   End ();
-  V = gUsbDbg[16];
+  Begin (); S ("events: "); Dec (gUsbDbg[3]); End ();
+  Begin (); S ("ev_hist: 0x"); Hx (gUsbDbg[7], 8); S (" 0x"); Hx (gUsbDbg[8], 8); End ();
+  Begin (); S ("configured: "); Dec (Pk & 1); S ("  ep0_phase: "); S (Ph == 0 ? "SETUP" : (Ph == 1 ? "DATA" : "STATUS")); End ();
+  Begin (); S ("DALEPENA: 0x"); Hx (gUsbDbg[16], 8); End ();
+  Begin (); S ("DCTL: 0x"); Hx (gUsbDbg[20], 8); S (" run "); Dec (gUsbDbg[20] >> 31); End ();
+  Begin (); S ("DEPCMD_err: 0x"); Hx (gUsbDbg[9], 8); End ();
   Begin ();
-  S ("ENDPOINT ATTIVI (DALEPENA = 0x"); Hx (V, 2); S ("):"); End ();
-  Begin ();
-  S ("  controllo ep0: "); S ((V & 3) == 3 ? "SI" : "NO");
-  S ("   dati ADB ep1: "); S ((V & 0xC) == 0xC ? "SI" : "NO");
-  End ();
-  Begin (); S ("CONTROLLER (DCTL = 0x"); Hx (gUsbDbg[20], 8); S ("): RUN = "); S ((gUsbDbg[20] >> 31) != 0 ? "1 acceso" : "0 spento"); End ();
-  Begin ();
-  S ("COMANDI AL CONTROLLER FALLITI: ");
-  if (Err == 0) {
-    S ("nessuno");
-  } else {
-    S ((Err >> 16) == 1 ? "RIFIUTATO" : "TIMEOUT");
-    S (" ep "); Dec ((Err >> 8) & 0xFF); S (" cmd 0x"); Hx (Err & 0xFF, 2);
+  S ("MUIC: 0x"); Hx (Muic, 8);
+  if ((Muic & 0xFF) == 4) {
+    S (" CONTROL1 0x"); Hx ((Muic >> 8) & 0xFF, 2);
   }
   End ();
-  Blank ();
-
-  Begin (); S ("MUIC (commutatore dati USB): 0x"); Hx (Muic, 8); End ();
   Begin ();
-  S ("  ");
-  if (Muic == 0) {
-    S ("non ancora letto (parte al tick 20)");
-  } else if ((Muic >> 24) == 0xE1) {
-    S ("ERRORE: lettura I2C hardware fallita");
-  } else if ((Muic >> 24) == 0xE2) {
-    S ("ERRORE: fallisce anche l'I2C software");
-  } else if ((Muic & 0xFF) == 1) {
-    S ("avvio della lettura");
-  } else if ((Muic & 0xFF) == 2) {
-    S ("bus I2C pronto, lettura in corso");
-  } else if ((Muic & 0xFF) == 3) {
-    S ("letto: CONTROL1 gia' 0x49, nulla da cambiare");
-  } else if ((Muic & 0xFF) == 4) {
-    S ("scritto CONTROL1=0x49, riletto 0x"); Hx ((Muic >> 8) & 0xFF, 2);
-  } else if ((Muic & 0xFF) == 0 && (Muic >> 24) == 0xB1) {
-    S ("I2C hardware ko, uso l'I2C software");
-  } else {
-    S ("valore sconosciuto");
-  }
-  End ();
-  Ln ("  0x49 in CONTROL1 = D+/D- instradati al telefono.");
-  Blank ();
-
-  Begin ();
-  S ("MESSAGGI ADB RICEVUTI: "); Dec (gAdbMsgCount); S (", ultimo: ");
+  S ("adb_msgs: "); Dec (gAdbMsgCount); S ("  last: ");
   if (gAdbMsgCount == 0) {
-    S ("nessuno");
+    S ("-");
   } else {
     for (I = 0; I < 4; I++) {
       CHAR8 Ch[2];
@@ -673,8 +583,6 @@ Page2 (
     }
   }
   End ();
-  Ln ("  CNXN = connessione, OPEN = apre un servizio (shell),");
-  Ln ("  WRTE = dati, OKAY = conferma, CLSE = chiude.");
 }
 
 STATIC
@@ -683,51 +591,24 @@ Page3 (
   VOID
   )
 {
-  PageHeader (2, "DISPLAY, TASTI, LUCI");
-
-  Ln ("VELOCITA' DEL PANNELLO (fps = immagini al secondo):");
+  Blank ();
+  Ln ("DISPLAY");
   if (!mFpsDoneFlag) {
-    Ln ("  non ancora misurata (si misura al tick 60 = 12 s)");
-    Blank ();
-    Blank ();
+    Ln ("fps: pending (tick 60)");
   } else {
-    Begin (); S ("  con il registro come lo lascia S-Boot: "); Dec (gUsbDbg[24]); S (" fps"); End ();
-    Begin (); S ("  dopo aver tolto il bit 12 di HW_SW_TRIG: "); Dec (gUsbDbg[28]); S (" fps"); End ();
-    Begin (); S ("  HW_SW_TRIG (0x13960070): prima 0x"); Hx (gUsbDbg[26], 8); S (", poi 0x"); Hx (gUsbDbg[27], 8); End ();
+    Begin (); S ("fps_trig_orig: "); Dec (gUsbDbg[24]); End ();
+    Begin (); S ("fps_no_bit12: "); Dec (gUsbDbg[28]); End ();
+    Begin (); S ("HW_SW_TRIG: 0x"); Hx (gUsbDbg[26], 8); S (" -> 0x"); Hx (gUsbDbg[27], 8); End ();
   }
-  Ln ("  Il limite e' un bit lasciato da S-Boot. Per i 60 fps");
-  Ln ("  servono i clock del display (CMU_DISP / DSIM).");
   Blank ();
-
-  Ln ("TASTI FISICI (premili con le dita):");
-  Begin (); S ("  ultimo tasto ricevuto: "); S (mLastKey); End ();
-  Begin (); S ("  tasti ricevuti in totale: "); Dec (mKeyCount); End ();
-  Ln ("  Volume Su/Giu = pagina prima/dopo, Power = testo piu' grande/piccolo, Home = ESC.");
-  Ln ("  Se non succede nulla il tasto non arriva all'UEFI.");
+  Ln ("KEYS");
+  Begin (); S ("last: "); S (mLastKey); End ();
+  Begin (); S ("count: "); Dec (mKeyCount); End ();
   Blank ();
-
-  Ln ("LUCI TASTI CAPACITIVI (Recenti e Indietro):");
-  Ln ("  Si accendono al tick 100 (20 s), si spengono al 150 (30 s).");
-  Begin ();
-  S ("  stato ora: ");
-  S (mTick < 100 ? "non ancora accese" : (mTick < 150 ? "ACCESE" : "SPENTE"));
-  End ();
-  if (mTick < 100) {
-    Ln ("  risposta I2C all'accensione: non ancora");
-  } else {
-    Begin (); S ("  risposta I2C all'accensione: "); Dec (gUsbDbg[22]); S (" (7 = tutti e 3 i passaggi ok)"); End ();
-  }
-  if (mTick < 150) {
-    Ln ("  risposta I2C allo spegnimento: non ancora");
-  } else {
-    Begin (); S ("  risposta I2C allo spegnimento: "); Dec (gUsbDbg[23]); S (" (7 = ok)"); End ();
-  }
-  if (mTick < 100) {
-    Ln ("  alimentazione tasti (PMIC reg 0x2D): non ancora letta");
-  } else {
-    Begin (); S ("  alimentazione tasti (PMIC reg 0x2D): 0x"); Hx (gUsbDbg[30], 2); End ();
-  }
-  Ln ("  bit 7 = 1: alimentati. 0xE0: lettura I2C fallita.");
+  Ln ("TOUCHKEY LED");
+  Begin (); S ("on_ack (tick 100): "); if (mTick < 100) { S ("-"); } else { Dec (gUsbDbg[22]); } End ();
+  Begin (); S ("off_ack (tick 150): "); if (mTick < 150) { S ("-"); } else { Dec (gUsbDbg[23]); } End ();
+  Begin (); S ("LDO16 reg 0x2D: "); if (mTick < 100) { S ("-"); } else { S ("0x"); Hx (gUsbDbg[30], 2); } End ();
 }
 
 #define WDT_BASE   0x10020000
@@ -836,28 +717,28 @@ KeyNotify (
 {
   switch (KeyData->Key.ScanCode) {
     case SCAN_UP:
-      mLastKey = "Volume Su (pagina prima)";
+      mLastKey = "VOL_UP";
       if (gDbgPage > 0) {
         gDbgPage--;
       }
       break;
     case SCAN_DOWN:
-      mLastKey = "Volume Giu (pagina dopo)";
+      mLastKey = "VOL_DOWN";
       gDbgPage++;   // il limite alto lo mette TimerTick
       break;
     case SCAN_ESC:
-      mLastKey = "Home";
+      mLastKey = "HOME";
       break;
     case SCAN_NULL:
       if (KeyData->Key.UnicodeChar == CHAR_CARRIAGE_RETURN) {
-        mLastKey = "Power (cambia dimensione testo)";
+        mLastKey = "POWER";
         gDbgScale = (gDbgScale == 3) ? 4 : ((gDbgScale == 4) ? 6 : 3);
       } else {
-        mLastKey = "altro (carattere)";
+        mLastKey = "other char";
       }
       break;
     default:
-      mLastKey = "altro (codice)";
+      mLastKey = "other code";
       break;
   }
   mKeyCount++;
@@ -999,9 +880,7 @@ TimerTick (
     }
     mToDoc = FALSE;
     mRow   = 0;
-    Begin (); S ("SCHERMATA "); Dec (gDbgPage + 1); S ("/"); Dec (Screens); S (" scala "); Dec (mScale); End ();
-    Ln ("Quadrato = timer vivo");
-    Ln ("Vol: pagina  Power: scala");
+    Begin (); S ("page "); Dec (gDbgPage + 1); S ("/"); Dec (Screens); S ("  scale "); Dec (mScale); End ();
     mToDoc = TRUE;
     for (R = 0; R < View; R++) {
       UINT32 Idx = gDbgPage * View + R;
