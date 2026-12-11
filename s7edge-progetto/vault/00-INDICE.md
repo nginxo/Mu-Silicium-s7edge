@@ -12,6 +12,7 @@ Regole: ogni sessione rilegge questo indice. Un file per argomento. Scrivere fat
 - 06-audio.md           audio
 - 10-ricette.md         comandi e script che funzionano (build, flash, foto)
 - 11-da-testare.md      bug aperti e cose da testare (hardware mancante)
+- 12-driver-windows.md   driver Windows (ufsexy.sys storage UFS, s7keys.sys tasti): toolchain, firma, diagnosi, esito
 - ../TODO.md            lista di cose da sistemare e da aggiungere (priorita')
 
 Percorsi chiave:
@@ -21,3 +22,4 @@ Percorsi chiave:
 - Backup boot di prima: out\boot-prima-uefi.img  (RIPRISTINO: dd su BOOT da TWRP)
 
 Nota 10 dic 2026: il progetto e' stato riordinato in sorgenti\ (driver), build\, strumenti\, archivio\ (vedi STATO.md, sezione "Mappa della cartella").
+- 13-touch.md            touchscreen sec_ts: bus, pin, rail, protocollo, stato dei driver

@@ -1,0 +1,17 @@
+[Defines]
+  INF_VERSION    = 0x0001001B
+  BASE_NAME      = S7Hello
+  FILE_GUID      = 6C1F3B7A-5D0E-4B21-9A7C-8890A117E0AA
+  MODULE_TYPE    = UEFI_APPLICATION
+  VERSION_STRING = 1.0
+  ENTRY_POINT    = S7HelloMain
+
+[Sources]
+  S7Hello.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib

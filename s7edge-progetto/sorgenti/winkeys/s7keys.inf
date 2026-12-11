@@ -1,0 +1,63 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%Mfg%
+DriverVer=12/10/2026,1.0.0.0
+CatalogFile=s7keys.cat
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[SourceDisksNames]
+1=%Disk%,,,
+
+[SourceDisksFiles]
+s7keys.sys=1
+
+[Manufacturer]
+%Mfg%=Models,NTarm64
+
+[Models.NTarm64]
+%Dev%=Inst,ACPI\SMSG0002
+
+[Inst.NT]
+CopyFiles=Cp
+
+[Cp]
+s7keys.sys
+
+[Inst.NT.HW]
+AddReg=Hw.AddReg
+
+[Hw.AddReg]
+HKR,,"LowerFilters",0x00010000,"vhf"
+
+[Inst.NT.Services]
+AddService=s7keys,0x2,Svc
+AddService=vhf,,VhfSvc
+
+[VhfSvc]
+DisplayName="Virtual HID Framework"
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\vhf.sys
+
+[Svc]
+DisplayName=%Dev%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\s7keys.sys
+
+[Inst.NT.Wdf]
+KmdfService=s7keys,Wdf
+
+[Wdf]
+KmdfLibraryVersion=1.19
+
+[Strings]
+Mfg="S7 edge"
+Disk="S7 keys"
+Dev="S7 edge hardware keys (HID keyboard)"

@@ -1,0 +1,63 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider=%Mfg%
+DriverVer=12/11/2026,1.0.0.0
+CatalogFile=s7touch.cat
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[SourceDisksNames]
+1=%Disk%,,,
+
+[SourceDisksFiles]
+s7touch.sys=1
+
+[Manufacturer]
+%Mfg%=Models,NTarm64
+
+[Models.NTarm64]
+%Dev%=Inst,ACPI\SMSG0003
+
+[Inst.NT]
+CopyFiles=Cp
+
+[Cp]
+s7touch.sys
+
+[Inst.NT.HW]
+AddReg=Hw.AddReg
+
+[Hw.AddReg]
+HKR,,"LowerFilters",0x00010000,"vhf"
+
+[Inst.NT.Services]
+AddService=s7touch,0x2,Svc
+AddService=vhf,,VhfSvc
+
+[VhfSvc]
+DisplayName="Virtual HID Framework"
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\vhf.sys
+
+[Svc]
+DisplayName=%Dev%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\s7touch.sys
+
+[Inst.NT.Wdf]
+KmdfService=s7touch,Wdf
+
+[Wdf]
+KmdfLibraryVersion=1.19
+
+[Strings]
+Mfg="S7 edge"
+Disk="S7 touch"
+Dev="S7 edge touchscreen (HID touch)"

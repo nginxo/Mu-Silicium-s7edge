@@ -112,6 +112,9 @@ INTN BitI2cWrite (UINT32 Bus, UINT8 Addr, UINT8 Reg, UINT8 Val);
 VOID BitI2cSetDelay (UINT32 Us);
 VOID BitI2cSetTen (UINT32 On);
 VOID SdRailsOff (VOID);
+INTN RdDo (UINT32 Op, CONST CHAR16 *Name, UINT32 A, UINT32 B, UINT32 *Out);
+INTN PwDo (UINT32 Op, UINT32 A, UINT32 *Out);
+INTN PwBoot (CONST CHAR16 *Name, UINT32 Mode, UINT32 *Out);
 INTN UfsDo (UINT32 Op, UINT32 A, UINT32 B, UINT32 C, UINT32 *Out);
 INTN SdDo (UINT32 Op, UINT32 A, UINT32 B, UINT32 C, UINT32 *Out);
 INTN AudioDo (UINT32 Op, UINT32 A, UINT32 B, UINT32 C, UINT32 *Out);
@@ -596,6 +599,8 @@ ShellCmd (
       Op = 17;
     } else if (End - C >= 5 && CompareMem (C, "wtest", 5) == 0) {
       Op = 19;
+    } else if (End - C >= 2 && CompareMem (C, "xt", 2) == 0) {
+      Op = 24;
     } else if (End - C >= 2 && CompareMem (C, "wr", 2) == 0) {
       Op = 18;
     }
@@ -614,7 +619,150 @@ ShellCmd (
     Line[K++] = '\n';
     Line[K]   = 0;
     Say (1, Host, Line);
-  } else if (End - C >= 3 && CompareMem (C, "ufs", 3) == 0) {
+  } else if (End - C >= 2 && CompareMem (C, "rd", 2) == 0 && (End - C == 2 || C[2] == ' ')) {
+    // rd load \PERCORSO | rd stat | rd free | rd ck MiB_inizio MiB | rd fs   (numeri in esadecimale)
+    UINT32 Out[4];
+    UINT32 Op = 99;
+    INTN   Rc;
+    UINT32 A1;
+    UINT32 B1;
+    UINT32 K = 0;
+    CHAR16 Name[120];
+
+    Name[0] = 0;
+    C += 2;
+    while (C < End && *C == ' ') {
+      C++;
+    }
+    if (End - C >= 4 && CompareMem (C, "load", 4) == 0) {
+      UINT32 Q = 0;
+
+      Op = 0;
+      C += 4;
+      while (C < End && *C == ' ') {
+        C++;
+      }
+      while (C < End && *C > ' ' && Q < 118) {
+        Name[Q++] = (CHAR16)(UINT8)*C++;
+      }
+      Name[Q] = 0;
+    } else if (End - C >= 4 && CompareMem (C, "stat", 4) == 0) {
+      Op = 1;
+    } else if (End - C >= 4 && CompareMem (C, "free", 4) == 0) {
+      Op = 2;
+    } else if (End - C >= 2 && CompareMem (C, "ck", 2) == 0) {
+      Op = 3;
+      C += 2;
+    } else if (End - C >= 2 && CompareMem (C, "fs", 2) == 0) {
+      Op = 4;
+    }
+    A1 = ParseNum (&C, End);
+    B1 = ParseNum (&C, End);
+    Out[0] = Out[1] = Out[2] = Out[3] = 0;
+    Rc = RdDo (Op, Name, A1, B1, Out);
+    K += Hex (Line + K, (UINT32)Rc, 8);
+    for (I = 0; I < 4; I++) {
+      Line[K++] = ' ';
+      K += Hex (Line + K, Out[I], 8);
+    }
+    Line[K++] = '\n';
+    Line[K]   = 0;
+    Say (1, Host, Line);
+  } else if (End - C >= 2 && CompareMem (C, "pw", 2) == 0 && (End - C == 2 || C[2] == ' ')) {
+    // pw el | pw gic | pw ver | pw feat ID | pw aff MPIDR | pw on MPIDR   (esadecimale)
+    UINT32 Out[4];
+    UINT32 Op = 99;
+    INTN   Rc;
+    UINT32 A1;
+    UINT32 K = 0;
+
+    C += 2;
+    while (C < End && *C == ' ') {
+      C++;
+    }
+    if (End - C >= 2 && CompareMem (C, "el", 2) == 0) {
+      Op = 0;
+    } else if (End - C >= 3 && CompareMem (C, "gic", 3) == 0) {
+      Op = 1;
+    } else if (End - C >= 3 && CompareMem (C, "ver", 3) == 0) {
+      Op = 2;
+    } else if (End - C >= 4 && CompareMem (C, "feat", 4) == 0) {
+      Op = 3;
+      C += 4;
+    } else if (End - C >= 3 && CompareMem (C, "aff", 3) == 0) {
+      Op = 4;
+      C += 3;
+    } else if (End - C >= 2 && CompareMem (C, "on", 2) == 0) {
+      Op = 5;
+      C += 2;
+    } else if (End - C >= 4 && CompareMem (C, "acpi", 4) == 0) {
+      Op = 6;
+      C += 4;
+    } else if (End - C >= 3 && CompareMem (C, "pmu", 3) == 0) {
+      Op = 7;
+      C += 3;
+    } else if (End - C >= 4 && CompareMem (C, "park", 4) == 0) {
+      Op = 8;
+      C += 4;
+    } else if (End - C >= 4 && CompareMem (C, "wake", 4) == 0) {
+      Op = 9;
+      C += 4;
+    }
+    if (End - C >= 4 && CompareMem (C, "boot", 4) == 0) {
+      // pw boot [m] PERCORSO   (m = 0/1 modo FADT, ff = non parcheggiare)  -  usa '/' al posto di '\\'
+      CHAR16 Nm[120];
+      UINT32 Q = 0;
+      UINT32 Md = 1;
+
+      C += 4;
+      while (C < End && *C == ' ') {
+        C++;
+      }
+      {
+        // modo = 1 o 2 cifre esadecimali seguite da spazio (es. "4", "c", "1c")
+        UINT32 Nd = 0, V = 0;
+        CONST CHAR8 *D = C;
+
+        while (D < End && Nd < 3) {
+          UINT32 X;
+          if (*D >= '0' && *D <= '9') {
+            X = (UINT32)(*D - '0');
+          } else if (*D >= 'a' && *D <= 'f') {
+            X = (UINT32)(*D - 'a' + 10);
+          } else {
+            break;
+          }
+          V = (V << 4) | X;
+          Nd++;
+          D++;
+        }
+        if (Nd >= 1 && Nd <= 2 && D < End && *D == ' ') {
+          Md = V;
+          C = D + 1;
+        }
+      }
+      while (C < End && *C > ' ' && Q < 118) {
+        Nm[Q++] = (*C == '/') ? L'\\' : (CHAR16)(UINT8)*C;
+        C++;
+      }
+      Nm[Q] = 0;
+      Out[0] = Out[1] = Out[2] = Out[3] = 0;
+      Rc = PwBoot (Nm, Md, Out);
+      goto PwPrint;
+    }
+    A1 = ParseNum (&C, End);
+    Out[0] = Out[1] = Out[2] = Out[3] = 0;
+    Rc = PwDo (Op, A1, Out);
+  PwPrint:
+    K += Hex (Line + K, (UINT32)Rc, 8);
+    for (I = 0; I < 4; I++) {
+      Line[K++] = ' ';
+      K += Hex (Line + K, Out[I], 8);
+    }
+    Line[K++] = '\n';
+    Line[K]   = 0;
+    Say (1, Host, Line);
+  } else if (End - C >= 3 && CompareMem (C, "ufs", 3) == 0) {  } else if (End - C >= 3 && CompareMem (C, "ufs", 3) == 0) {
     UINT32 Out[4];
     UINT32 Op = 99;
     INTN   Rc;

@@ -1,0 +1,11 @@
+# strumenti/
+- `telefono\usbrun3.ps1`  flash BOOT da TWRP + comandi adb shell + foto + ritorno in TWRP. Es: `.\strumenti\telefono\usbrun3.ps1 -Image boot-t66.img -Settle 12 -Commands "sd mount;sd fs"`
+- `telefono\sdwrite.ps1`  scrive sulla microSD il piano di `sd-plan\` (prodotto da `scheda\mkcard.py`) e verifica
+- `telefono\usbufs.ps1`   legge blocchi UFS in sola lettura; `usbwatch.ps1` mostra i dispositivi USB che compaiono
+- `scheda\mkcard.py`      (WSL) costruisce GPT+FAT32 e il piano di scrittura per la microSD
+- `webcam\webcam_viewer.py` finestra con la webcam e lampo "ACQUISIZIONE"; `snap.ps1` chiede una foto al visualizzatore
+- `twrp\`                 programmi ARM64 statici per TWRP (i2ctool, devmem...)
+- `exfat\prova.py` (WSL root: `python3 prova.py`) prova il nucleo exFAT su PC con immagini mkfs.exfat vere (anche frammentate, cluster 4 KB e 128 KB, sanitizer ASan/UBSan); `host_test.c` il programma di prova; `mkexfatcard.py TOTALE_SETTORI` costruisce il piano per la partizione exFAT "EXFTEST" della microSD (`sdwrite.ps1 -Plan sd-plan-exfat`)
+- `ramdisk\mkramtest.py` (WSL root) crea l'immagine disco di prova RAMTEST (GPT + FAT32 con DATA.BIN, 1100 MiB) e i checksum attesi; `ck32.c` stesso checksum dei comandi UEFI
+- `telefono\sdraw.ps1 -Plan sd-plan-exfat` scrive il piano a blocchi grandi sulla microSD DA TWRP (mmcblk0, controlla che abbia 249737216 settori, md5 dopo `drop_caches`): ~970 MiB in 6 minuti, contro ore con sdwrite.ps1. Il piano si crea con `RAMIMG=/root/ramtest/ramtest.img CHUNK_SECT=32768 python3 strumenti/exfat/mkexfatcard.py 249737216`
+- `ramdisk\mkboottest.py` (WSL root) crea un disco GPT+FAT32 avviabile con \EFI\BOOT\BOOTAA64.EFI e il piano per `sdraw.ps1` che lo scrive SOPRA L'INIZIO di RAMTEST.IMG sulla microSD (prova di `pw boot`)

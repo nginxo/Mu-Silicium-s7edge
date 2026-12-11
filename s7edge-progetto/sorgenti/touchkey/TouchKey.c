@@ -19,7 +19,7 @@ typedef struct {
   UINT32 Scl;
 } BITBUS;
 
-STATIC BITBUS mBus[5] = {
+STATIC BITBUS mBus[6] = {
   { 0x136D0040UL, 0x136D0044UL, 2, 3 },
   { 0x136D0040UL, 0x136D0044UL, 4, 5 },
   { 0x14CC0020UL, 0x14CC0024UL, 2, 3 },
@@ -170,7 +170,7 @@ BitI2cRead (
 {
   BITBUS *B;
 
-  if (Bus >= 5) {
+  if (Bus >= 6) {
     return -9;
   }
   B = &mBus[Bus];
@@ -211,7 +211,7 @@ BitI2cWrite (
 {
   BITBUS *B;
 
-  if (Bus >= 5) {
+  if (Bus >= 6) {
     return -9;
   }
   B = &mBus[Bus];

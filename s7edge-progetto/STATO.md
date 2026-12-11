@@ -1,140 +1,91 @@
-﻿# STATO (9 dicembre 2026, sera) â€” LEGGERE PER PRIMO, poi vault\00-INDICE.md
+# STATO (aggiornato 11 dicembre 2026, mattina) - LEGGERE PER PRIMO, poi vault\00-INDICE.md e TODO.md
 
-## NUOVO (10 dic): AUDIO UEFI - codec CS47L91 acceso, TONO UDITO dall'auricolare (boot-t80.img, `adb shell aud beep`)
-Altoparlante principale: MAX98506 su AIF4 (I2S) del codec; i pin AIF4 (GPIO27-30 del codec) vanno messi sulla funzione audio (0x2000/0x6000), come nel dtsi: vedi vault\06-audio.md (correzione 10 dic notte, boot-t88.img).
-`adb shell aud init / id / clk 0 / tone 1 / tone 0 / off` (dettagli e registri in vault\06-audio.md). Ottenuto: ID codec 0x6364 via SPI bit-bang, FLL1 agganciato da 26 MHz (clock AP via PMU_DEBUG),
-SYSCLK 98,304 MHz, 48 kHz, uscita OUT3L attiva con tono. **Volume massimo 20% imposto dal codice** (DAC 0x64 = -14 dB; `aud wr` rifiuta 0x400-0x47F).
-Da fare: confermare con l'orecchio che dall'auricolare esce 1 kHz; altoparlante principale (amp esterno su SPKDAT1); riproduzione di dati veri (I2S/ABOX dall'AP); driver Windows (non esiste, Windows non parte).
+## 11 dic, 10:30 - lavoro fatto SENZA il telefono (utente fuori fino alle 14), tutto compilato ma NON provato
+- **Codice della schermata blu** letto da INFORM4 (callback nel driver ufsexy; vedi vault\12): al prossimo BSOD `leggi-traccia.ps1` stampa "BSOD: codice stop = 0x...". Test pronto: `ciclo.ps1 -Test mounttest` (montaggio automatico senza SAN policy).
+- **Scrittura UFS solo in CACHE**: `ufsexy-wcache.sys` (WRITE ammesse solo in LBA 1148928..1200127). Test pronto: `ciclo.ps1 -Test rwtest -Sys ufsexy-wcache` (formatta NTFS la partizione 15 e scrive un file). Serve il tuo OK prima di lanciarlo (scrive sull'UFS).
+- **Tasti**: contatori Z_K* nel registro; **touchscreen**: trovato tutto dal device tree di TWRP (vault\13-touch.md): sec_ts @0x48, SDA/SCL = gpf1[0]/[1] (0x14CE0000), rail LDO32/33. Driver `s7touch.sys` (bit-bang I2C + digitizer HID) compilato, mai eseguito. Test: `ciclo.ps1 -Test keytest` + dito sul telefono. UEFI: nuovo `ir 5 0x48 0x52 3` (out\boot-t123.img).
+- Varianti: `ciclo.ps1 -Test <ufstest|mounttest|rwtest|keytest> -Sys <ufsexy|ufsexy-wcache>`.
+- SMP: invariato (serve il telefono per provare `pw boot 61` / `e1`).
 
-## NUOVO (9 dic, sera): SCHERMO DI DEBUG A TESTO (boot-t71.img = ULTIMA; sostituisce le cifre a 7 segmenti)
-Solo righe `nome: valore` (nome = registro/campo, valore grezzo + al massimo una decodifica breve tipo `RUN ok`, `speed HS`), niente frasi: SYS, USB, DISPLAY, KEYS, TOUCHKEY LED. Sorgenti: `sorgenti\piattaforma\BringupTest.c` + `DbgFont.h`
-(generato da `build\gen-font.py`); build-sd.sh li copia in WSL con `build\patch\patch-menu.py`. Versione vecchia: `archivio\piattaforma-vecchi\`.
-- Il testo e' un documento unico, a capo automatico, mostrato a schermate. Vol Giu/Su = schermata dopo/prima; Power = dimensione testo 3/4/6 (TASTI NON ANCORA PROVATI CON LE DITA).
-- Da PC: `adb shell "page N"` (schermata N, da 1; numeri in esadecimale come gli altri comandi) e `adb shell "scale N"` (3..8).
-- PER LEGGERE CON LA WEBCAM: `scale 6` (a scala 3-4 le aste sono piu' sottili di 1 pixel nella foto e non si leggono; a scala 6 si legge, un po' sfocato).
-  Esempio: `.\strumenti\telefono\usbrun3.ps1 -Image boot-t71.img -Settle 14 -Commands "scale 6;wait 2;page 1;wait 2.5;photo;page 2;wait 2.5;photo"` (a scala 6 sono 2 schermate).
-  `wait N` (secondi) e' un comando nuovo di usbrun3.ps1: serve perche' dopo `page`/`scale` le righe si ridisegnano a gruppi di 14 per tick (0,2 s).
-- Il BDS cancella lo schermo dopo l'avvio: per questo ogni 2 s tutte le righe vengono ridisegnate (senza, restavano solo le righe che cambiano).
-- Verificato in foto (scala 6): USB init A0000004 OK, HS 480 Mbit/s, collegamento ON, controller in funzione, MUIC CONTROL1 scritto e riletto 0x49,
-  messaggi ADB contati, luci tasti accese 20-30 s poi spente (icone viste accese/spente), cntfrq_el0 = 0 (VUOTO, conferma l'errata).
-  Il conteggio per secondo di tick (cntpct) sembra ~26.000.000 (cifre sfocate nella foto, da rileggere): sosterrebbe 26 MHz per Windows (TODO 1.3), ma e' una stima basata sul timer UEFI stesso.
-- Limite: una riga lunga puo' spezzarsi tra due schermate (la seconda parte compare senza nome).
+## *** TRAGUARDO 11 dic: WINDOWS (WinPE ARM64 19041) VEDE L'UFS INTERNO E LE 18 PARTIZIONI ANDROID ***
+**Prova (foto in `vault\prova-winpe-ufs-partizioni.jpg`):** `diskpart` nel WinPE sul telefono: `Disk 0  Online  29 GB`, modello `TOSHIBA THGBF7G8K4LBATRA SCSI Disk Device`, e `list partition` elenca le 18 partizioni (BOTA0 ... USERDATA 25 GB) con offset e dimensioni giusti. Driver: **`ufsexy.sys`** (miniport storport scritto da noi, `sorgenti\winufs\ufsexy.c`). Immagine UEFI: `out\boot-t121.img` (DSDT con UFS0 + KEY0). I dati letti da Windows coincidono con quelli letti da TWRP (GPT, CRC, backup header).
+**Come si rifa' una prova (13 minuti, un solo comando):** da PowerShell nella cartella progetto: `.\strumenti\telefono\ciclo.ps1 -Image boot-t121.img -Tag nome -Wait1 112 -Wait2 30` (aspetta il reset del watchdog, rigenera WinPE+driver firmati, scrive la microSD con 3 tentativi, lancia `pw boot 24`, scatta 2 foto; poi `leggi-traccia.ps1` legge INFORM4). Prima compilare il driver: `wsl -d Ubuntu -u root -- bash ".../build/build-winufs.sh"` (e `build-winkeys.sh`); controllare SEMPRE che la build non sia fallita (una volta ho provato un driver vecchio per un cicli senza accorgermene). Il test mostrato e' `strumenti\ramdisk\ufstest.cmd`.
+**Cosa e' servito (dettagli e diagnosi in `vault\12-driver-windows.md`):** firma di test (cert nel hive SOFTWARE + BCD testsigning), PE con base 0x1C0000000, `AdapterInterfaceType=ACPIBus`, parametri storport come storufs.sys, memoria uncached = Device memory (accessi a byte), MODE SENSE sintetico, e due scoperte finali: (1) Windows scarta la GPT di Samsung perche' `HeaderSize=512` (CRC su 512 byte, valido per specifica ma non per Windows): il driver presenta a Windows un header da 92 byte con CRC ricalcolato (solo in lettura, `PatchGptHeader`); (2) montare automaticamente le partizioni Android manda in schermata blu: il test imposta `san policy=OfflineAll` prima di caricare il driver (allora tutto e' stabile).
+**SCRITTURA BLOCCATA di proposito** (`ALLOW_WRITES 0` in ufsexy.c): ogni WRITE/UNMAP/FORMAT riceve DATA PROTECT. Verificato da TWRP che la GPT del telefono e' identica a prima (hash uguali). Una prova di scrittura va fatta con `ALLOW_WRITES 1` su una partizione innocua (CACHE = partizione 15, 200 MB) e backup fatto.
+**Tastiera dai tasti fisici:** `s7keys.sys` (KMDF+VHF, `sorgenti\winkeys`) si installa e parte (`VhfCreate/VhfStart` = 0): Vol Su/Giu/Home/Power -> tasti 1/2/3/4. NON provato con le dita (serve la persona al telefono). Il touchscreen non e' stato fatto.
+**SMP: NON risolto.** Con `pw boot 11/21` (parcheggio ACPI) Windows parte ma si pianta poco dopo `ver`. Aggiunti `pw boot` 0x20 (guardiano watchdog sul core 3, fuori dalla MADT: il telefono si riavvia da solo), 0x40 (solo A53), 0x80 (solo core 1) e una traccia in INFORM4 (mask dei core con mailbox usata, nibble 0xD). Non provati 0x61/0xE1 (isolare quale core blocca).
+**Trappola nuova:** `echo cosa 0>> file` in un .cmd e' un redirect di handle: serve lo spazio prima di `>>`.
 
-## Mappa della cartella (riordinata 10 dic 2026) - vedi anche TODO.md per le cose da fare
-- `sorgenti\` driver (una cartella ciascuno): sd\Sd.c, ufs\Ufs.c, usb\UsbGadget.c, touchkey\TouchKey.c, i2c\Hsi2c.c; piattaforma\ = copia di riserva dei file che vivono solo in WSL.
-- `build\` build-sd.sh (usa build\patch\*.py), build-bringup.sh, dedupe-mm.py. Lancio: `wsl -d Ubuntu -u root -- bash ".../build/build-sd.sh" boot-tNN.img` (nome NUOVO).
-  Dopo ogni build la mappa di memoria deve avere 27 voci.
-- `strumenti\telefono\` usbrun3.ps1 (flash+comandi+foto), sdwrite.ps1, usbufs.ps1, usbwatch.ps1; `strumenti\scheda\mkcard.py`; `strumenti\webcam\` (webcam_viewer.py + snap.ps1); `strumenti\twrp\` binari per TWRP.
-- `out\`: boot-prima-uefi.img (BACKUP del boot originale, NON cancellare), boot-t38 (vecchia buona), boot-t66 (ULTIMA, usare questa).
-- `vault\` note estese (00-INDICE.md), `archivio\` vecchi script/patch, `TODO.md` lista di cose da sistemare/aggiungere.
-- Esempio: `.\strumenti\telefono\usbrun3.ps1 -Image boot-t66.img -Settle 12 -Commands "sd mount;sd fs"`
+## *** TRAGUARDO 10 dic notte: WINDOWS PE ARM64 (build 19041) PARTE SUL TELEFONO ***
+**Prova (foto in `vault\prova-winpe-19041-su-s7.png`):** lo schermo mostra `Microsoft Windows [Version 10.0.19041.1]`, `Arch ARM64`, `CPU n. 1`, `ARMv8 (64-bit) Family 8 Model D03 Revision 4` e il prompt `X:\windows\system32>_`: e' lo `info.cmd` che abbiamo messo noi nel boot.wim, quindi bootmgr -> winload -> ntoskrnl -> smss -> wpeinit -> cmd girano davvero. Immagine UEFI: **`out\boot-t116.img`**.
+**Cosa fa partire Windows (ricetta):**
+1. WinPE **19041** dall'ADK vecchio (`C:\WinPE_19041\media`, creato con `copype arm64`). La build 28000 NON serve: il riavvio che vedevamo non dipendeva dalla build.
+2. Disco di prova: `strumenti\ramdisk\mkboottest.py <cartella media> <cartella piano>` (WSL) poi `strumenti\telefono\sdraw.ps1 -Plan <cartella piano>` da TWRP (236-252 MiB, ~90 s, verifica md5). Opzionale: `strumenti\ramdisk\mkwim.sh` con `wimlib-imagex update` mette `startnet.cmd`/`info.cmd` dentro boot.wim (wimlib: `apt install wimtools` in WSL; non serve admin).
+3. Sul telefono (UEFI t116): `rd load RAMTEST.IMG` (attendere ~60 s, `rd stat` = stato 2), poi **`pw boot c /EFI/BOOT/BOOTAA64.EFI`**. Foto con `usbrun3.ps1 ... -Commands "rd load RAMTEST.IMG;wait 62;rd stat;bg pw boot c /EFI/BOOT/BOOTAA64.EFI;wait 35;photo"` (il comando `bg` lancia in sfondo: pw boot non torna, adb muore).
+**Il "riavvio misterioso di bootmgr" (t109) era un nostro bug:** il watchdog hardware (0x10020000) veniva accarezzato solo dal tick UEFI, che durante `pw boot` non rientra -> reset dopo 12-15 s. Ora: il tick accarezza comunque (fino a ~5 min) e le letture del RAM disk pure; dopo ExitBootServices (ganciato) lo fa un **altro core** (`pw boot` bit 8: core 1 con CPU_ON, 300 s, poi il WDT riavvia da solo).
+**Modi di `pw boot`** (esadecimale, 1-2 cifre): 1 = FADT senza PSCI, 2 = solo carica, 4 = non parcheggiare i core, **8 = guardiano watchdog 300 s su core 1** (NON usarlo insieme al parcheggio: usa lo stesso core), **0x10 = watchdog spento a ExitBootServices** (se Windows si pianta serve Vol Giu + Power a mano). Usato: `c` = 4+8.
+**Traccia che sopravvive al reset:** `peek 105c0810` (PMU INFORM4): nibble alto 0 = nessun evento (28 bit = ultimo LBA letto, bit 27 = scrittura), E/F = eccezione sincrona/SError (EC e offset in bootmgr), C = ResetSystem, A = StartImage tornata, **B = Windows ha chiamato ExitBootServices** (visto: `b0000000`). TRAPPOLE: INFORM5 (0x105C0814) non e' scrivibile e **leggere INFORM6 (0x105C0818) RIAVVIA il telefono**.
+**Cosa NON e' provato / e' limite:** una sola CPU (modo 4 = core secondari non parcheggiati; `CPU n. 1`); SMP con parcheggio ACPI (`pw boot 1`/`9`...) da provare con WinPE vivo; nessun input (niente tastiera/touch/USB in Windows), nessuno storage per Windows (il disco e' un RAM disk, X: e' in RAM), nessuna rete, nessun audio. Il cmd e' piccolo a schermo: il font si alza con `reg add HKCU\Console` in startnet.cmd (vedi `strumenti\ramdisk\startnet.cmd`); la webcam si abbaglia con sfondi chiari: usare `color 0A` (verde su nero).
+**Prossimi passi proposti:** (1) provare SMP: `pw boot 1` (park + FADT senza PSCI) e vedere `CPU n.` > 1; (2) input: driver touch/USB per Windows o una shell che si comanda da UEFI; (3) storage Windows (DWMMC/UFS) per un'installazione vera; (4) toglierci il limite ARMv8.0 per Windows 11.
 
-## RISOLTO (9 dic, ~21:00): causa dei blocchi sul logo = MAPPA DI MEMORIA CON VOCI DUPLICATE
-patch-sd.py aggiungeva a MemoryMapLib.c le stesse voci (SDMMC2, PMU2, CMU FSYS0/1...) a OGNI build-sd.sh (il controllo "esiste gia'" non
-trovava il nome perche' nel file e' riempito di spazi): 168 voci, fino a 25 copie => UEFI si pianta prima di disegnare. t39-t43 erano tutte
-colpite; t38 era stata compilata con poche voci. Corretto il controllo (regex) + build\dedupe-mm.py (27 voci uniche). boot-t44.img = BUONA,
-provata 2 volte di fila (UEFI in 10 s, ritorno in TWRP in 24 s). Usare t44 (o nuove build da build-sd.sh: ora sicure).
-Se dopo una build il telefono si pianta sul logo: controllare `grep -c AddDev` su MemoryMapLib.c (deve restare 27 voci, non crescere).
-Strumenti nuovi: webcam_viewer.py (finestra live + lampo ACQUISIZIONE) e snap.ps1 (foto tramite il visualizzatore; usbrun3 "photo" lo usa).
-L'ipotesi "pin PMIC sporchi" sotto NON e' provata (t38 usava l'I2C PMIC senza ripristino e ripartiva bene), t44 ripristina comunque.
+Obiettivo: Windows ARM64 (non Windows Phone ARM32) sull'S7 edge SM-G935F (Exynos 8890, bootloader G935FXXU8EVH2) passando da un UEFI Mu-Silicium.
+Il cronologico completo e' in `vault\01-registro.md`; la vecchia STATO.md (con tutte le ipotesi superate) e' in `archivio\STATO-storico-10dic.md`.
 
-## microSD: LETTURA FUNZIONA (9 dic ~22:30, boot-t46.img, `archivio\script-vecchi\sdread.ps1 -Image boot-t46.img -Lbas 2,2048`)
-Verificato: LBA 2 = superblocco ext4 (magic EF53, volume "pmOS_sd", 256000 inode, blocchi da 4 KB) = la scheda di postmarketOS (rootfs scritto senza tabella
-partizioni, quindi LBA 0/1 = zeri). Letture ripetute identiche. Sequenza: rail ON (iw 1 0x59 0x2f 0xd8; iw 3 0x66 0x3b 0xe8), sd pwr 0xfa, sd init, sd rd LBA, sd fifo 0x200 0x80.
-LA CHIAVE: FIFO dwmmc LARGO 64 BIT; una voce (8 byte) esce dal FIFO solo quando si legge la parola ALTA: leggere 0x200 (bassa) POI 0x204 (alta).
-Letture a 32 bit solo su 0x200 non svuotavano mai il FIFO (zeri o 0x81a4 ripetuto); MmioRead64 non svuota. 64 voci = 1 blocco. Il FIFO e' vuoto quando STATUS (0x48) = 0x8d06.
-## microSD VELOCE (9 dic ~23:30, boot-t51.img): 4 bit + high speed 50 MHz, 8,7 MB/s in lettura PIO, dati identici a tutte le velocita'
-Comandi nuovi (adb shell sd ...; i numeri sono ESADECIMALI): info (capacita' dal CSD: 0x1dc56 MB = 119 GiB), bus (ACMD6, 4 bit), hs (CMD6 high-speed, ok se 2o valore=1),
-clk DIV (clock scheda = CIU/(2*DIV)), bench LBA BLOCCHI (CMD18 + auto-stop; risposta: us, checksum, voci, RINTSTS). Il tempo e' calibrato con Stall() (verificato col cronometro del PC).
-SEQUENZA VELOCE: poke 0x10570480 0 (CMU_TOP DIV_SCLK_FSYS1_MMC2: S-Boot lo lascia a 0xf = /16 => CIU 12,5 MHz; a 0 => 200 MHz) PRIMA di accendere la scheda;
-poi rail ON, sd pwr 0xfa, sd init, sd bus, sd clk 4, sd hs, sd clk 2. A fine prova poke 0x10570480 0xf e rail OFF.
-Con PIO il limite era 8,7 MB/s; con IDMAC (vedi sotto) 22,5 MB/s.
-## UFS: velocita' MISURATA (10 dic ~03:30): lettura ~480 MiB/s (~500 MB/s), come Linux (517 MB/s)
-`ufs init; ufs ssu 1; ufs v 2; ufs cap 0; ufs bench LUN LBA BLOCCHI` (sola lettura, NUMERI IN ESADECIMALE: BOOT = LBA 0x2800, 0x2800 blocchi da 4 KB = 40 MiB).
-Checksum verificati contro il file sul PC (primo MB db510750, 40 MB f6a75329). 40 MiB in 83,5 ms; 1 MiB in 3,7 ms. Serve `ufs v 2` (layout a dword), altrimenti i dati non arrivano (0xAA).
-Dopo un blocco il controller resta in errore fatale (OCS=7): serve riavviare l'UEFI.
+## [storico, superato dal traguardo qui sopra] Immagine t107 (ora usare out\boot-t116.img)
+**Piattaforma Windows: ACPI + SMP + boot da RAM disk (10 dic, t93..t108).** Tutto provato SUL TELEFONO; Windows NON provato (nessuna immagine). Comandi `pw ...` (numeri esadecimali):
+- **Fatti misurati**: l'UEFI gira a **EL1** (non EL2), sul core A53 MPIDR `0x80000100`. **GIC = GICv2** (PIDR2 arch 2, 8 CPU, GICD 0x11001000, GICC 0x11002000, GICH 0x11004000, GICV 0x11006000, dal kernel Samsung). **PSCI**: `CPU_ON` (ID `0xC4000003`, `smc`) FUNZIONA e accende tutti e 7 gli altri core (A53 `0x101..0x103`, Mongoose `0x0..0x3`), che partono a EL1 con MMU spenta. **Ma** PSCI_VERSION, PSCI_FEATURES e AFFINITY_INFO rispondono -1 (PSCI 0.1 "alla Samsung": solo gli ID del dtsi) e il firmware **NON passa il context id in x0**: il core secondario deve trovarsi il contesto da solo. Il PMU (`pw pmu 0|1`, 0x105C2004 + ((cluster<<2)|cpu)*0x80) mostra lo stato di alimentazione: 0x0006000f = acceso.
+- **ACPI** (`sorgenti\acpi\`, patch `build\patch\patch-acpi.py`): FADT (hardware-reduced, PSCI_COMPLIANT), MADT (8 GICC, A53 prima: UID 0..3 = `0x100..0x103`, poi Mongoose UID 4..7; solo il core di boot abilitato di default), GTDT (PPI 13/14/11/10 -> GSIV 29/30/27/26), DSDT con 8 CPU (compilato con `iasl`), SSDT comune, BGRT. Verificato dal firmware vivo (`pw acpi ff`, `pw acpi N`): RSDP, XSDT con 5 voci (FACP, GTDT, APIC, SSDT, BGRT), **tutti i checksum = 0**. Trappola: `AcpiPlatformDxe` cerca nel firmware il file con FILE_GUID `7E374E25-8E01-4FEE-87F2-390C23C606CD`: con un altro GUID le tabelle NON vengono installate (XSDT con la sola BGRT).
+- **SMP per Windows, due strade, scelte a runtime** (`pw park 0|1`): (a) PSCI: lasciare il flag PSCI nel FADT; ma Windows chiama PSCI_VERSION (qui -1): non so se lo tollera. (b) **Multiprocessor Parking Protocol ACPI** (implementato in `sorgenti\smp\Smp.c`): `pw park 1` copia in memoria Reserved un codice di parcheggio indipendente dalla posizione, accende i core 1..7 con CPU_ON, li lascia in attesa su una mailbox per core, **patcha la MADT in memoria** (core abilitati, ParkingProtocolVersion=1, ParkedAddress) e toglie PSCI_COMPLIANT dal FADT; checksum ricalcolati. Collaudo: `pw wake K` fa da "sistema operativo" (scrive entry point + cpu_id nella mailbox): il core K salta all'entry in ~1 ms con l'MPIDR giusto e rimette cpu_id=~0 (testati 1,2,3,5,6,7). Con 7 core parcheggiati a spirale microSD ed exFAT funzionano ancora. NON provato: il risveglio con IPI (SGI 0), perche' il collaudo usa il polling.
+- **Timer per Windows**: il pacchetto S5E8890 usava la `ErrataPatchesLib` nulla, quindi nessuna patch di `mrs xN, cntfrq_el0`. Ora hero2lte.dsc usa quella Samsung (`patch-errata.py`): sostituisce la lettura con 25952256 (0,18% in meno di 26 MHz). Compila; effetto reale NON verificabile senza Windows.
+- **Boot manager**: `pw boot [m] /PERCORSO.EFI` cerca il file su tutti i SimpleFileSystem (FAT o exFAT o RAM disk), parcheggia i core (a meno di m&4), poi LoadImage + StartImage. Bit di m: 1 = FADT senza PSCI, 2 = solo carica e scarica (stampa base e dimensione), 4 = non parcheggiare. **Provato la catena intera**: microSD exFAT -> `rd load RAMTEST.IMG` (1100 MiB) -> GPT+FAT32 "BOOTTEST" nel RAM disk -> `\EFI\BOOT\BOOTAA64.EFI` = `S7Hello.efi` (sorgenti `sorgenti\smp\S7Hello\`): StartImage la avvia e restituisce 0x7357 (`fffffffb 00007357`), sia senza che con i core parcheggiati. `BootManagerMenuApp.efi` invece resetta il telefono (non e' fatta per partire da qui). File inesistente = rc -2.
+- Per ricreare il disco di prova: `strumenti\ramdisk\mkboottest.py` (WSL) + `strumenti\telefono\sdraw.ps1` (scrive i blocchi non vuoti SOPRA L'INIZIO di RAMTEST.IMG, LBA 42792896; il vecchio RAMTEST.IMG e' perso, `ex.img` in /root/exfat-card non e' piu' uguale alla scheda).
+**[SUPERATO] Prova con bootmgr vero (t109) e "Onesta': Windows NON parte":** il riavvio era il watchdog (vedi traguardo in cima); con WinPE 19041 e t116 Windows PE parte. Restano i limiti elencati in cima (1 CPU, niente input/storage/rete, EL1, ARMv8.0).
 
-## microSD: LETTURA 22,5 MB/s + SCRITTURA + DISCO UEFI CON GPT/FAT32 (10 dic 2026 ~02:30, boot-t65.img = ULTIMA)
-L'utente ha AUTORIZZATO scrittura e formattazione della microSD (scheda di sviluppo; mai UFS/EFS). Scheda formattata da noi: GPT, partizione 1 "S7DEV" FAT32 16 GiB
-(LBA 2048..33556479, cluster 8 KB), con README.TXT e TEST.TXT. Strumenti: `strumenti\scheda\mkcard.py` (WSL: sgdisk + mkfs.fat -> piano in sd-plan\), `strumenti\telefono\sdwrite.ps1` (scrive il piano con
-`sd wr` e verifica tutto). Telefono in TWRP con boot >= t60.
-SEQUENZA SUL TELEFONO (adb shell sd ..., numeri in ESADECIMALE): `sd mount` (bring-up + Block IO) -> [`sd wen 1` se serve scrivere] -> `sd connect` (il firmware crea la partizione
-e monta il FAT: ORDINE IMPORTANTE, wen 1 PRIMA di connect, altrimenti la partizione resta in sola lettura) -> `sd fs` (legge README.TXT del volume S7DEV) / `sd fw` (crea TEST.TXT via FAT del firmware).
-Diagnostica: `sd census` (driver binding, DiskIo, BlockIo, SFS), `sd probe`, `sd state`, `sd dcfg`, `sd wen 2` (ignora errori dati in scrittura), `sd mount FLAGS` (1=bus 1 bit, 2=no HS, 4=clock lento).
-SCRITTURA: IDMAC in scrittura (CMD25) ok SOLO a 1 BIT. A 4 bit la scrittura da' DCRC+EBE (anche a 400 kHz e con 1 blocco; pad, drive, pull-up, CLKSEL provati: nessun effetto) =>
-il driver porta scheda+controller a 1 bit (ACMD6 + CTYPE) per ogni scrittura e poi torna a 4 bit. Scrittura ~6 MB/s, lettura 22,5 MB/s. BUG APERTO (vedi vault\11-da-testare.md).
-FIFOTH corretto = 0x401F0020 (burst 32; con 64 il DMA in scrittura va in underrun).
-STACK FIRMWARE: DiskIo/Partition/EnglishDxe/Fat erano nell'immagine SOLO con UNIXNU_PAYLOAD=1: `build\patch\patch-disk.py` (in build-sd.sh) li aggiunge sempre a DXE.inc. Senza, census = 0 DiskIo.
-Verificato: persistenza dopo riavvio (checksum PC), GPT riconosciuta, FAT letta e scritta dal firmware, directory radice con README.TXT e TEST.TXT.
-Il flag dei fine riga: gli script .sh/.py letti da WSL vanno salvati con LF (da Python su Windows usare open(...,'wb') o newline='\n').
-## IDMAC (DMA interno): RISOLTO (10 dic ~01:00, boot-t57.img = ULTIMA) -> 22,5 MB/s in lettura, come Android
-CAUSA: la memoria-protezione (SMU/MPS) del controller era chiusa (MPSCTRL0=0): le scritture del DMA venivano scartate (buffer a zero, IDMAC fermo dopo 8-16 byte).
-RIMEDIO (copiato dal kernel vendor dw_mci_exynos_cfg_smu): SMC(0xC2001810, 8, 0x15741000, 0) [FMP_SECURITY, EMMC2_FMP, DESC_OFF], poi MPSBEGIN0 (0x15741200)=0,
-MPSEND0 (0x15741204)=0xFFFFFFFF, MPSCTRL0 (0x1574120C)=0xF1 (bypass), e HS400_DQS_EN (0x180) |= 0x80 (AXI non-blocking write). Ripristinati al riavvio.
-Resto della configurazione IDMAC: descrittori 64 bit (32 B), CTRL |= USE_IDMAC|DMA_ENABLE, BMOD=0x82, FIFOTH=0x503F0020, DBADDRL/U=0x88/0x8C, PLDMND=1; cache: dc cvac sui descrittori, dc civac sul buffer.
-Comandi: `sd smu`, `sd dbench LBA BLOCCHI` (hex; checksum uguale a quello PIO: 16 blocchi=140429ae, 0x2000 blocchi da LBA 0x2048=6bbf234b), `sd dread`, `sd state`, `sd dcfg`.
-`sd mount` ora include SMU e Block IO usa il DMA (ripiego su PIO se errore). Provato 2 giri di fila: ok.
-Su Linux (cartella PostmarketOS) la microSD andava a 50 MHz / 22 MB/s con IDMAC e fix TMOUT esteso (patch 0001-mmc-dw_mmc-exynos-extended-data-timeout).
-Nota: sd-dump\ contiene i blocchi letti di prova; esiste per errore anche C:\sd-dump2 (cartella da cancellare a mano).
+## Immagine precedente: `out\boot-t92.img`
+**RAM disk da file (10 dic, t91/t92):** `rd load NOME` copia un file della microSD (FAT o exFAT) in RAM e lo espone come disco: il firmware ne legge GPT, partizioni e FAT. Verificato sul telefono con un'immagine di prova da **1100 MiB** (GPT + FAT32 "RAMTEST" con DATA.BIN da 1 GB) messa sulla partizione exFAT: caricata in **50,6 s = 22,8 MB/s** (la velocita' della microSD), in **RAM alta a 0x8bb400000** (l'area 0x880000000 della mappa funziona), checksum identici al PC per i primi 16 MiB, per 16 MiB a 800 MiB e per l'immagine intera, e `rd fs` legge DATA.BIN (1.000.000.000 byte) dal FAT32 DENTRO il RAM disk con checksum giusto. Il caricamento procede a pezzi da 8 MiB per tick, quindi adb, schermo e watchdog restano vivi. `rd free` scarica e ripulisce (census torna 3/3/2).
+Comandi (numeri esadecimali): `rd load RAMTEST.IMG` (**senza backslash, o con `/`**: il `\` si perde prima di arrivare al firmware), `rd stat` (stato 2 = pronto; ultimo valore = ms), `rd ck MiB_inizio MiB`, `rd fs`, `rd free`.
+**WinPE: NON provato.** Non c'e' nessuna immagine WinPE/Windows ARM64 nella cartella (ACPI/SMP/GIC ora ci sono, vedi t107, ma non sono provati con Windows). Il caricatore e' il pezzo "immagine grande in RAM" della strada descritta in vault\07-windows.md.
+La microSD di sviluppo ora contiene anche `RAMTEST.IMG` (1100 MiB) nella partizione exFAT. Scrittura veloce: `strumenti\telefono\sdraw.ps1` da TWRP (mmcblk0 = microSD, sda..sdd = UFS: MAI).
 
-## (storico, superato) Il telefono era fermo sul logo SAMSUNG. Reset a mano:
-Volume Giu + Power finche' si spegne, poi subito Volume Su + Home + Power per entrare in TWRP.
-Poi: da PowerShell, con la cartella del progetto:
-  & ".\usbrun3.ps1" -Image boot-t41.img -Settle 12 -Commands "idly 30;ir 3 0x66 0x3b 1"
-Se parte (UEFI visto via adb) rifare lo STESSO comando una seconda volta di fila (telefono tornato in TWRP da solo): serve a
-verificare che il ciclo non si blocchi piu'.
+## Immagine precedente: `out\boot-t90.img` (exFAT)
+**exFAT (10 dic, t90):** driver exFAT in sola lettura nel firmware (`sorgenti\exfat\`). Si aggancia da solo a ogni partizione exFAT (Driver Binding sul DiskIo) e la espone come SimpleFileSystem, quindi qualunque programma UEFI (shell, bootmgfw) la vede come la FAT. Verificato SUL TELEFONO sulla microSD (partizione 2 "EXFTEST", 6 GiB): file piccoli, cartelle annidate, nomi senza distinzione maiuscole/minuscole, nome greco/giapponese, file da 8 MB e **file da 4500 MiB letto a 4200 MiB (oltre i 4 GiB)**, checksum identici al PC. Il nucleo e' provato anche su PC con file frammentati (catena FAT) e cluster da 4 KB/128 KB. Comandi: `sd xt 0`, `sd xt 1 MiB_hex`, `sd xt 2 N`. NON fa: scrittura (EFI_WRITE_PROTECTED), spazio libero (bitmap non letta), TexFAT. **Windows**: l'exFAT e' gia' nel sistema (exfat.sys), non serve nessun driver exFAT per Windows; manca invece il driver dello storage (controller SD/UFS), vedi TODO 13.
+La microSD di sviluppo ora ha 2 partizioni: 1 = S7DEV FAT32 16 GiB, 2 = EXFTEST exFAT 6 GiB (LBA 33556480). Totale 249737216 settori.
 
-## PERCHE' S-BOOT SI BLOCCA (ipotesi piu' forte, da verificare con t41)
-Dopo che l'UEFI usa l'I2C software sui pin del PMIC (etc0, GPIO CCORE 0x105A0000) i registri dei pin restano in modalita' GPIO attraverso il
-riavvio: al boot successivo S-Boot non riesce a parlare col PMIC e si pianta sul logo. Anche gpa3[7] (card power) e i rail SD possono restare.
-boot-t41.img ripristina i pin (PinsRestore, SdPinRestore) e i rail (SdRailsOff) prima di ogni riavvio (adb reboot recovery, auto-reboot).
-Un blocco dell'UEFI (watchdog) NON ripristina i pin: evitare comandi che bloccano. Se un'immagine si pianta sul logo, serve il reset manuale.
-Immagini: boot-t38.img (ultima provata OK, ma NON ripristina i pin), boot-t40/t39 (si piantano al boot successivo), boot-t41 = da provare.
+## Immagine precedente: `out\boot-t89.img`
+Novita' t89: **la microSD parte da sola** a tick 40 (~8 s dopo l'avvio): bring-up + Block IO + FAT del firmware, in sola lettura. Provato: `sd fs` legge README.TXT senza `sd mount`; `sd census` = 2 DiskIo, 2 BlockIo, 1 SFS. Lo schermo di debug ha la riga `sd_auto: 0xSSSSCCCC` (SSSS = fase 3 ok, CCCC = codice).
+Per scrivere sulla scheda serve ancora `sd wen 1` e poi un nuovo `sd connect`. Backup del boot originale: `out\boot-prima-uefi.img` (NON cancellare).
 
-## COSA FUNZIONA (verificato)
-USB+adb+push/pull RAM, adb reboot recovery, UFS in lettura (GPT, 1 MB BOOT identico), luci tasti capacitivi, fps display misurati (30, 42 senza bit 12).
-## microSD (in corso, vault\03-storage.md)
-Scoperte chiave: il PMIC principale e' sul controller hsi2c_15 0x10550000 con pin etc0[0]=SDA etc0[1]=SCL (GPIO CCORE 0x105A0000 CON/DAT +0/+4),
-addr 0x66: I2C SOFTWARE bus 3 funziona (`ir 3 0x66 0x3b 1` legge 0x00 = rail IO SD spento). Sequenza che inizializza la scheda (OCR c0ff8000, SanDisk):
-  idly 30; iw 1 0x59 0x2f 0x58; iw 3 0x66 0x3b 0xe8; iw 1 0x59 0x2f 0xd8; sd pwr 0xfa; sd init
-Lettura blocco: `sd rd LBA` poi `sd fifo 0x200 128` (nuovo in t39+, mai provato): il vecchio `sd rd` restituiva 128 parole a zero e il comando
-dopo falliva (carta lasciata con trasferimento a meta'): leggere il FIFO solo dopo RINTSTS RXDR/DTO; FIFO 64 parole (serve drenare a meta' blocco).
-Controllare anche CLKSEL (0x9C) e FIFOTH. Alla fine SEMPRE spegnere rail: `iw 3 0x66 0x3b 0x00; iw 1 0x59 0x2f 0x58` (t41 lo fa da solo al reboot).
-Il controller HSI2C hardware (Hsi2c.c) NON funziona ancora (RUN si azzera, nessuno stato): non serve piu' se si usa l'I2C software.
-## ATTENZIONE: non leggere CMU_FSYS1 0x156E0608 e non fare peek su indirizzi non mappati (blocca l'UEFI).
-## Regole: solo BOOT scrivibile; mai comandi di scrittura su UFS; backup boot di prima in out\boot-prima-uefi.img. L'utente vuole attese BREVI (timeout 30-60 s).
+## Cosa funziona (verificato)
+| Area | Stato |
+|------|-------|
+| USB + adb | shell (peek/poke/dbg/fps/ir/iw/sd/ufs/aud/page/scale), push/pull verso la RAM, `adb reboot recovery`. Il MUIC va aperto con CONTROL1=0x49 (vault\02-usb.md) |
+| UFS | sola lettura ~480 MiB/s: `ufs init; ufs ssu 1; ufs v 2; ufs cap 0; ufs bench LUN LBA BLOCCHI` (hex). Dopo un blocco il controller resta in errore fatale (OCS=7): riavviare |
+| microSD | lettura 22,5 MB/s (IDMAC dopo SMU bypass), scrittura ~6 MB/s (solo a 1 bit: a 4 bit DCRC+EBE, bug aperto), GPT+FAT32 "S7DEV" letta/scritta dal firmware, avvio automatico (t89) |
+| Display | framebuffer lasciato da S-Boot, 30 fps (42 senza il bit 12 di 0x13960070); nessun driver pannello |
+| Tasti | luci capacitivi OK; tasti fisici da provare con le dita |
+| Audio | codec CS47L91 + MAX98506: tono 1 kHz su auricolare e altoparlante (`aud beep`, `aud spk`), volume limitato; musica vera NON ancora (TODO sezione 5) |
+| Timer | 26 MHz CONFERMATI: il kernel Samsung ha `clock-frequency = <26000000>` e l'UEFI usa PcdTimerFreqOverwrite=26000000. `cntfrq_el0` e' vuoto (errata): lo sistema il firmware per UEFI e Winload (patch Silicium, usa 25952256: errore 0,18%, da rivedere quando Windows parte) |
+| Schermo di debug | testo `nome: valore`; Vol Su/Giu cambiano pagina, Power la dimensione (non provati con le dita); da PC `page N`, `scale N`; per la webcam `scale 6` + `wait 2` prima di `photo` |
 
+NON fatto (o non provato con Windows): ACPI/SMP/GIC (fatti e provati in UEFI, non con Windows), boot manager (fatto `pw boot`, solo con S7Hello), exFAT, caricamento di grosse immagini in RAM, I2C hardware (si usa il software), 60 fps, scrittura UFS (vietata senza OK esplicito), driver Windows di qualunque tipo. Dettagli e priorita': `TODO.md`.
 
-## Checklist dell'utente: situazione
-1. USB e trasferimento dati: FATTO. `adb devices` vede l'UEFI; `adb shell peek/poke/dbg/fps/ir/iw`; `adb reboot recovery`;
-   `adb push/pull` verso la RAM (/ram/0xADDR, hash verificato). Immagine: out\boot-t17.img. Dettagli: vault\02-usb.md.
-2. UFS: FATTO in sola lettura (ho riletto 1 MB della partizione BOOT identico, e la tabella GPT). Comandi `ufs ...` da adb shell, vedi vault\03-storage.md. Immagine out\boot-t24.img. microSD: non fatto.
-3. Display: misurato. Il pannello e' a 30 fps per un bit lasciato da S-Boot (HW_SW_TRIG bit 12): togliendolo 42 fps. 60 fps richiedono clock (vault\04).
-4. Tasti: luci Recenti/Indietro FUNZIONANO (vault\05). Tasti fisici: gestiti dal fork, da provare con le dita.
-5. Audio: solo analisi (vault\06).
+## Mappa della cartella
+- `sorgenti\<driver>\` (sd, ufs, usb, touchkey, i2c, audio) + `piattaforma\` (BringupTest.c = schermo di debug e tick, DbgFont.h, MemoryMapLib.c, DXE.inc...): copie "master" che le patch copiano in WSL `/root/s7uefi/Mu-Silicium/Platforms/Samsung/hero2ltePkg/...`.
+- `build\build-sd.sh NOME.img` (nome NUOVO) -> patch\*.py -> **guardia** -> build-bringup.sh -> `out\NOME.img`. Lancio: `wsl -d Ubuntu -u root -- bash "/mnt/c/Users/Giorgio Gandolfo/Downloads/s7 edge Windows Phone/build/build-sd.sh" boot-tNN.img`.
+- **Guardia di build (nuova, 10 dic):** prima di compilare lancia dedupe-mm.py e si FERMA se la mappa di memoria non ha 27 voci (`EXPECT_MM=N` per cambiare apposta, es. con l'audio M1) o se MemoryMapLib.c ha fine riga CRLF.
+- `strumenti\telefono\usbrun3.ps1` (flash BOOT da TWRP + comandi + foto + ritorno in TWRP). Da PowerShell lancialo cosi': `powershell -NoProfile -ExecutionPolicy Bypass -File .\strumenti\telefono\usbrun3.ps1 -Image boot-t89.img -Settle 14 -Commands "sd fs;sd census"`. Gli avvisi rossi "NativeCommandError" sono solo la barra di avanzamento di adb push, non errori.
+- `strumenti\scheda\mkcard.py`, `strumenti\webcam\`, `strumenti\twrp\`, `vault\` (note per argomento), `archivio\` (vecchio), `out\` (immagini).
 
+## Regole e trappole
+- Si scrive SOLO il BOOT. microSD: scrivere/formattare ok (scheda di sviluppo). Mai UFS, EFS, CPEFS, modem, bootloader.
+- Dopo ogni build la guardia controlla le 27 voci: con voci duplicate l'UEFI si pianta sul logo Samsung (costa un reset a mano: Volume Giu + Power finche' si spegne, poi Volume Su + Home + Power per TWRP).
+- Non leggere CMU_FSYS1 0x156E0608 e non fare peek su indirizzi non mappati (blocca l'UEFI). Un blocco: il watchdog (~40-60 s) riavvia e il flag PMU 0x105C081C manda in TWRP.
+- File .sh/.py letti da WSL: fine riga LF. I .c possono essere CRLF.
+- Il BOOT contiene un UEFI di prova (si riavvia in TWRP da solo dopo 300 s): Android/pmOS non partono finche' non si ripristina `out\boot-prima-uefi.img`.
+- Attese brevi: l'utente non vuole aspettare (timeout 30-60 s).
 
-**Traguardi:** UEFI Mu-Silicium gira sull'S7 edge (SM-G935F, rev 9, bootloader G935FXXU8EVH2). Riavvio automatico in
-TWRP dall'UEFI (registri PMU) funziona. Debug a schermo con cifre a 7 segmenti, lette con la webcam (ffmpeg).
-
-**Bloccato / in corso:**
-- [RISOLTO 17:25, vedi vault\02-usb.md] USB: ora adb funziona con l'UEFI (immagine out\boot-t13.img, script usbrun.ps1).
-  (storico:) il PC non vedeva nulla perche' il MUIC MAX77854 non instrada D+/D-
-  (S-Boot lo lascia aperto: confermato dalle note di ieri, `usbswitch`: scrivere CONTROL1=0x49 a MUIC 0x25 su hsi2c_1).
-  Fix scritto (Hsi2c.c + riserva bit-bang in TouchKey.c), compilato in `out\boot-t6.img`, NON ancora provato sul telefono.
-- Watchdog: serve una rete di sicurezza contro i blocchi. Prova misurata in corso (boot-wdt1.img, blocco al tick 75);
-  prima osservazione: il telefono e' tornato in TWRP da solo dopo ~7-10 min. Se confermato, boot-t6 ha timeout corto (~20 s).
-
-**Immagini pronte (out\):** boot-t6.img = tutto insieme (watchdog corto, MUIC+USB+shell adb, test fps display al tick 70,
-luci tasti capacitivi ON al tick 110 e OFF al 140, riavvio in TWRP al tick 600 = 120 s). boot-usb9.img = ultima sicura.
-
-**Cosa succede dopo la prova di boot-t6 (leggere le foto):** vedi vault\10-ricette.md (mappa delle 24 righe di debug).
-Poi, se USB va: `usbtest.ps1` (adb devices, adb shell dbg/peek/poke/recovery/download).
-
-**Checklist dell'utente:** 1 USB (fix pronto) / 2 UFS+microSD (non fatto: UFS richiede init completa, vedi vault\03) /
-3 display fps (test pronto) / 4 tasti+luci (luci pronte, tasti gia' nel fork) / 5 audio (solo analisi, vault\06).
-
-**ATTENZIONE telefono:** in BOOT c'e' un UEFI di prova (che riavvia in TWRP da solo). Android/pmOS non partono finche'
-non si rimette un boot normale: `out\boot-prima-uefi.img` (comandi in vault\10-ricette.md).
-Mai toccare EFS, CPEFS, modem, bootloader. Si scrive solo BOOT.
-
+## Come e' stata trovata ogni cosa (riassunto, dettagli nel vault)
+- USB: il MUIC MAX77854 non instradava D+/D-; fix = CONTROL1=0x49 via I2C software + sequenza PHY del kernel (vault\02).
+- microSD: PMIC principale su hsi2c_15 (pin etc0, I2C software bus 3, addr 0x66); rail con `iw`; FIFO dwmmc a 64 bit (leggere 0x200 e poi la parola alta 0x204); CMU_TOP 0x10570480 a 0 (altrimenti clock /16); IDMAC funziona solo dopo SMC FMP_SECURITY + MPSCTRL0=0xF1 (copiato dal kernel vendor dw_mmc-exynos.c); FIFOTH=0x401F0020 in scrittura; DiskIo/Partition/Fat aggiunti con patch-disk.py (vault\03).
+- Blocchi sul logo (t39-t43): mappa di memoria con voci duplicate (patch-sd.py aggiungeva le stesse voci a ogni build); corretto + guardia.
+- Audio: pin AIF1/AIF4 del codec vanno sulla funzione audio (0x2000/0x6000), non GPIO; ID codec 0x6364 via SPI bit-bang; FLL1 da 26 MHz (vault\06).

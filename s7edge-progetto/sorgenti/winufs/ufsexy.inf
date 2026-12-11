@@ -1,0 +1,44 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=SCSIAdapter
+ClassGuid={4D36E97B-E325-11CE-BFC1-08002BE10318}
+Provider=%Mfg%
+DriverVer=12/10/2026,1.0.0.0
+CatalogFile=ufsexy.cat
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[SourceDisksNames]
+1=%Disk%,,,
+
+[SourceDisksFiles]
+ufsexy.sys=1
+
+[Manufacturer]
+%Mfg%=Models,NTarm64
+
+[Models.NTarm64]
+%Dev%=Inst,ACPI\SMSG0001
+
+[Inst]
+CopyFiles=Cp
+
+[Cp]
+ufsexy.sys
+
+[Inst.Services]
+AddService=ufsexy,0x2,Svc
+
+[Svc]
+DisplayName=%Dev%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\ufsexy.sys
+LoadOrderGroup="SCSI Miniport"
+
+[Strings]
+Mfg="S7 edge"
+Disk="UFS Exynos"
+Dev="Samsung Exynos 8890 UFS Host Controller"

@@ -1,0 +1,152 @@
+#include <Library/PcdLib.h>
+#include <IndustryStandard/Acpi.h>
+
+// Exynos 8890: 4x Cortex-A53 (MPIDR 0x100..0x103, cluster di boot) + 4x Mongoose (MPIDR 0x0..0x3).
+// Valori dal kernel Samsung (exynos8890.dtsi): GICv2 0x11001000 (dist), 0x11002000 (cpu), 0x11004000 (GICH), 0x11006000 (GICV).
+// SMP_FLAG = 0 finche' PSCI CPU_ON non e' provato: Windows parte con un solo core. Mettere EFI_ACPI_6_6_GIC_ENABLED per attivare gli altri.
+#ifndef SMP_FLAG
+#define SMP_FLAG 0
+#endif
+
+typedef struct {
+  EFI_ACPI_6_6_MULTIPLE_APIC_DESCRIPTION_TABLE_HEADER MadtHeader;
+  EFI_ACPI_6_6_GIC_STRUCTURE                          GicC[8];
+  EFI_ACPI_6_6_GIC_DISTRIBUTOR_STRUCTURE              GicD;
+} EFI_ACPI_6_6_MULTIPLE_APIC_DESCRIPTION_TABLE;
+
+EFI_ACPI_6_6_MULTIPLE_APIC_DESCRIPTION_TABLE MadtTable = {
+  .MadtHeader = {
+    .Header = {
+    .Signature      = EFI_ACPI_6_6_MULTIPLE_APIC_DESCRIPTION_TABLE_SIGNATURE,
+    .Length         = sizeof (EFI_ACPI_6_6_MULTIPLE_APIC_DESCRIPTION_TABLE),
+    .Revision       = EFI_ACPI_6_6_MULTIPLE_APIC_DESCRIPTION_TABLE_REVISION,
+    .OemId          = {'S', 'A', 'M', 'S', 'U', 'N'},
+    .OemTableId       = FixedPcdGet64 (PcdAcpiDefaultOemTableId),
+    .OemRevision      = FixedPcdGet32 (PcdAcpiDefaultOemRevision),
+    .CreatorId      = FixedPcdGet32 (PcdAcpiDefaultCreatorId),
+    .CreatorRevision  = FixedPcdGet32 (PcdAcpiDefaultCreatorRevision)
+    }
+  },
+  .GicC = {
+    [0] = {
+      .Type                          = EFI_ACPI_6_6_GIC,
+      .Length                        = sizeof (EFI_ACPI_6_6_GIC_STRUCTURE),
+      .PhysicalBaseAddress           = 0x11002000,
+      .GICV                          = 0x11006000,
+      .GICH                          = 0x11004000,
+      .Flags                         = EFI_ACPI_6_6_GIC_ENABLED,
+      .MPIDR                         = 0x100,
+      .PerformanceInterruptGsiv      = 57,
+      .VGICMaintenanceInterrupt      = 25,
+      .CPUInterfaceNumber            = 0,
+      .AcpiProcessorUid              = 0,
+      .ProcessorPowerEfficiencyClass = 0
+    },
+    [1] = {
+      .Type                          = EFI_ACPI_6_6_GIC,
+      .Length                        = sizeof (EFI_ACPI_6_6_GIC_STRUCTURE),
+      .PhysicalBaseAddress           = 0x11002000,
+      .GICV                          = 0x11006000,
+      .GICH                          = 0x11004000,
+      .Flags                         = SMP_FLAG,
+      .MPIDR                         = 0x101,
+      .PerformanceInterruptGsiv      = 58,
+      .VGICMaintenanceInterrupt      = 25,
+      .CPUInterfaceNumber            = 1,
+      .AcpiProcessorUid              = 1,
+      .ProcessorPowerEfficiencyClass = 0
+    },
+    [2] = {
+      .Type                          = EFI_ACPI_6_6_GIC,
+      .Length                        = sizeof (EFI_ACPI_6_6_GIC_STRUCTURE),
+      .PhysicalBaseAddress           = 0x11002000,
+      .GICV                          = 0x11006000,
+      .GICH                          = 0x11004000,
+      .Flags                         = SMP_FLAG,
+      .MPIDR                         = 0x102,
+      .PerformanceInterruptGsiv      = 59,
+      .VGICMaintenanceInterrupt      = 25,
+      .CPUInterfaceNumber            = 2,
+      .AcpiProcessorUid              = 2,
+      .ProcessorPowerEfficiencyClass = 0
+    },
+    [3] = {
+      .Type                          = EFI_ACPI_6_6_GIC,
+      .Length                        = sizeof (EFI_ACPI_6_6_GIC_STRUCTURE),
+      .PhysicalBaseAddress           = 0x11002000,
+      .GICV                          = 0x11006000,
+      .GICH                          = 0x11004000,
+      .Flags                         = SMP_FLAG,
+      .MPIDR                         = 0x103,
+      .PerformanceInterruptGsiv      = 60,
+      .VGICMaintenanceInterrupt      = 25,
+      .CPUInterfaceNumber            = 3,
+      .AcpiProcessorUid              = 3,
+      .ProcessorPowerEfficiencyClass = 0
+    },
+    [4] = {
+      .Type                          = EFI_ACPI_6_6_GIC,
+      .Length                        = sizeof (EFI_ACPI_6_6_GIC_STRUCTURE),
+      .PhysicalBaseAddress           = 0x11002000,
+      .GICV                          = 0x11006000,
+      .GICH                          = 0x11004000,
+      .Flags                         = SMP_FLAG,
+      .MPIDR                         = 0x000,
+      .PerformanceInterruptGsiv      = 72,
+      .VGICMaintenanceInterrupt      = 25,
+      .CPUInterfaceNumber            = 4,
+      .AcpiProcessorUid              = 4,
+      .ProcessorPowerEfficiencyClass = 1
+    },
+    [5] = {
+      .Type                          = EFI_ACPI_6_6_GIC,
+      .Length                        = sizeof (EFI_ACPI_6_6_GIC_STRUCTURE),
+      .PhysicalBaseAddress           = 0x11002000,
+      .GICV                          = 0x11006000,
+      .GICH                          = 0x11004000,
+      .Flags                         = SMP_FLAG,
+      .MPIDR                         = 0x001,
+      .PerformanceInterruptGsiv      = 73,
+      .VGICMaintenanceInterrupt      = 25,
+      .CPUInterfaceNumber            = 5,
+      .AcpiProcessorUid              = 5,
+      .ProcessorPowerEfficiencyClass = 1
+    },
+    [6] = {
+      .Type                          = EFI_ACPI_6_6_GIC,
+      .Length                        = sizeof (EFI_ACPI_6_6_GIC_STRUCTURE),
+      .PhysicalBaseAddress           = 0x11002000,
+      .GICV                          = 0x11006000,
+      .GICH                          = 0x11004000,
+      .Flags                         = SMP_FLAG,
+      .MPIDR                         = 0x002,
+      .PerformanceInterruptGsiv      = 74,
+      .VGICMaintenanceInterrupt      = 25,
+      .CPUInterfaceNumber            = 6,
+      .AcpiProcessorUid              = 6,
+      .ProcessorPowerEfficiencyClass = 1
+    },
+    [7] = {
+      .Type                          = EFI_ACPI_6_6_GIC,
+      .Length                        = sizeof (EFI_ACPI_6_6_GIC_STRUCTURE),
+      .PhysicalBaseAddress           = 0x11002000,
+      .GICV                          = 0x11006000,
+      .GICH                          = 0x11004000,
+      .Flags                         = SMP_FLAG,
+      .MPIDR                         = 0x003,
+      .PerformanceInterruptGsiv      = 75,
+      .VGICMaintenanceInterrupt      = 25,
+      .CPUInterfaceNumber            = 7,
+      .AcpiProcessorUid              = 7,
+      .ProcessorPowerEfficiencyClass = 1
+    }
+  },
+  .GicD = {
+    .Type                            = EFI_ACPI_6_6_GICD,
+    .Length                          = sizeof (EFI_ACPI_6_6_GIC_DISTRIBUTOR_STRUCTURE),
+    .PhysicalBaseAddress             = 0x11001000,
+    .GicVersion                      = EFI_ACPI_6_6_GIC_V2
+  }
+};
+
+VOID *ReferenceAcpiTable = (VOID*)&MadtTable;

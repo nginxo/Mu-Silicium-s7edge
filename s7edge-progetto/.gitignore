@@ -1,0 +1,14 @@
+# immagini, build e supporti: troppo grandi o rigenerabili
+out/
+sd-plan-*/
+*.img
+*.wim
+*.m4a
+# chiavi e certificati di test, foto della webcam
+*.pfx
+*.pvk
+strumenti/webcam/snaps/
+# file temporanei
+*.log
+*.tmp
+__pycache__/

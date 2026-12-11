@@ -113,6 +113,10 @@ extern UINT32 gUsbDbg[32];
 extern UINT32 gAdbMsgCount;
 extern UINT32 gAdbLastCmd;
 UINT32 TouchKeyLed (BOOLEAN On);
+INTN SdAutoMount (VOID);
+EFI_STATUS ExFatDriverInit (EFI_HANDLE ImageHandle);
+VOID RdPoll (VOID);
+extern UINT32 gSdAuto;
 UINT32 TouchKeyRail (VOID);
 VOID UsbGadgetInit (VOID);
 STATIC BOOLEAN mProbed;
@@ -601,6 +605,9 @@ Page3 (
     Begin (); S ("HW_SW_TRIG: 0x"); Hx (gUsbDbg[26], 8); S (" -> 0x"); Hx (gUsbDbg[27], 8); End ();
   }
   Blank ();
+  Ln ("SD AUTO");
+  Begin (); S ("sd_auto (tick 40): "); if (mTick < 40) { S ("-"); } else { S ("0x"); Hx (gSdAuto, 8); } End ();
+  Blank ();
   Ln ("KEYS");
   Begin (); S ("last: "); S (mLastKey); End ();
   Begin (); S ("count: "); Dec (mKeyCount); End ();
@@ -804,6 +811,8 @@ ApplyScale (
   mHdrIndent = (TIMER_X + TIMER_SIZE + 20) / mCellW + 1;
 }
 
+extern volatile UINT32 gPwBooting;   // definita in Smp.c
+
 STATIC
 VOID
 EFIAPI
@@ -815,6 +824,16 @@ TimerTick (
   UINT32 Color;
   UINT32 R;
 
+  if (gPwBooting) {      // un'immagine EFI (bootmgr) e' in esecuzione: il tick non deve rientrare
+    // Ma il watchdog hardware va accarezzato, altrimenti dopo ~12-15 s resetta il telefono (era questo il
+    // "riavvio misterioso" di bootmgr, t109). Rete di sicurezza: si smette dopo ~5 minuti (1500 tick da 200 ms).
+    static UINT32 BootTicks;
+    if (BootTicks < 1500) {
+      BootTicks++;
+      WdtPet ();
+    }
+    return;
+  }
   if (mGop == NULL) {
     if (EFI_ERROR (gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&mGop))) {
       return;
@@ -827,6 +846,7 @@ TimerTick (
   }
   WdtPet ();
   EnsureKeyNotify ();
+  RdPoll ();                          // carica il RAM disk a pezzi (rd load)
 
   if ((mTick % 5) == 0) {
     UINT64 Now = ReadCntPct ();
@@ -847,6 +867,9 @@ TimerTick (
   if (!mFpsDoneFlag && mTick >= 60) {
     mFpsDoneFlag = TRUE;
     DisplayFpsTest ();
+  }
+  if (mTick == 40) {
+    SdAutoMount ();                 // microSD da sola: bring-up + Block IO + FAT (sola lettura)
   }
   if (!mProbed && mTick >= 20) {
     mProbed = TRUE;
@@ -908,6 +931,7 @@ BringupTestEntry (
 {
   EFI_STATUS Status;
 
+  ExFatDriverInit (ImageHandle);      // exFAT sola lettura: si aggancia da solo alle partizioni exFAT
   gBS->LocateProtocol (&gEfiGraphicsOutputProtocolGuid, NULL, (VOID **)&mGop);
 
   Status = gBS->CreateEvent (

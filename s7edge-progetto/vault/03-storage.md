@@ -53,3 +53,6 @@ Lettura DMA 22,5 MB/s (bypass SMU/MPS + SMC FMP_SECURITY), scrittura DMA a 1 bit
 attraverso DiskIo/Partition/Fat del firmware. Strumenti: mkcard.py, sdwrite.ps1; patch-disk.py aggiunge lo stack dischi/FAT all'immagine di prova.
 
 ## UFS velocita' (10 dic 2026): ~480 MiB/s in lettura nell'UEFI (bench verificato con checksum). Vedi STATO.md.
+
+## exFAT (10 dic 2026, boot-t90.img)
+Driver sola lettura in `sorgenti\exfat\`. Come funziona: `ExFatDriverInit` (chiamata dall'entry point) installa un EFI_DRIVER_BINDING su un handle nuovo; Supported() apre DiskIo BY_DRIVER, legge il settore 0 e controlla "EXFAT   " + zeri 11..63 + 0xAA55; Start() monta (ExfMount) e installa SimpleFileSystem sullo stesso handle della partizione. Va agganciato con ConnectController (il `sd connect` o l'auto-mount a tick 40 lo fanno gia'). Nucleo: FAT letta a pezzi da 4 KB con cache, file NoFatChain = cluster contigui senza toccare la FAT, letture unite in un solo ReadDisk fino a 4 MiB di cluster contigui, cursore sulla catena per letture sequenziali, cache di un cluster per le directory, tabella maiuscole letta dalla voce 0x82 (confronto nomi senza distinzione). Limiti: sola lettura, FreeSpace=0 nel FileSystemInfo, nessun TexFAT/ACL. Prova: `strumenti\exfat\prova.py` (PC) e `sd xt` (telefono).

@@ -1,0 +1,22 @@
+#include <Library/PcdLib.h>
+#include <IndustryStandard/Acpi.h>
+
+// ACPI "hardware reduced", PSCI via SMC (dtsi: method = "smc").
+EFI_ACPI_6_6_FIXED_ACPI_DESCRIPTION_TABLE FadtTable = {
+  .Header = {
+    .Signature        = EFI_ACPI_6_6_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE,
+    .Length           = sizeof (EFI_ACPI_6_6_FIXED_ACPI_DESCRIPTION_TABLE),
+    .Revision         = EFI_ACPI_6_6_FIXED_ACPI_DESCRIPTION_TABLE_REVISION,
+    .OemId            = {'S', 'A', 'M', 'S', 'U', 'N'},
+    .OemTableId       = FixedPcdGet64 (PcdAcpiDefaultOemTableId),
+    .OemRevision      = FixedPcdGet32 (PcdAcpiDefaultOemRevision),
+    .CreatorId        = FixedPcdGet32 (PcdAcpiDefaultCreatorId),
+    .CreatorRevision  = FixedPcdGet32 (PcdAcpiDefaultCreatorRevision)
+  },
+  .PreferredPmProfile = EFI_ACPI_6_6_PM_PROFILE_TABLET,
+  .Flags              = EFI_ACPI_6_6_HW_REDUCED_ACPI | EFI_ACPI_6_6_LOW_POWER_S0_IDLE_CAPABLE,
+  .ArmBootArch        = EFI_ACPI_6_6_ARM_PSCI_COMPLIANT,
+  .MinorVersion       = 0
+};
+
+VOID *ReferenceAcpiTable = (VOID*)&FadtTable;

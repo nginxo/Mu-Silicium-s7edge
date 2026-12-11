@@ -1,0 +1,28 @@
+#include <Library/PcdLib.h>
+#include <IndustryStandard/Acpi.h>
+
+// Timer generico ARM: PPI 13/14/11/10 dal dtsi (GSIV 29/30/27/26), 26 MHz.
+EFI_ACPI_6_6_GENERIC_TIMER_DESCRIPTION_TABLE GtdtTable = {
+  .Header = {
+    .Signature        = EFI_ACPI_6_6_GENERIC_TIMER_DESCRIPTION_TABLE_SIGNATURE,
+    .Length           = sizeof (EFI_ACPI_6_6_GENERIC_TIMER_DESCRIPTION_TABLE),
+    .Revision         = EFI_ACPI_6_6_GENERIC_TIMER_DESCRIPTION_TABLE_REVISION,
+    .OemId            = {'S', 'A', 'M', 'S', 'U', 'N'},
+    .OemTableId       = FixedPcdGet64 (PcdAcpiDefaultOemTableId),
+    .OemRevision      = FixedPcdGet32 (PcdAcpiDefaultOemRevision),
+    .CreatorId        = FixedPcdGet32 (PcdAcpiDefaultCreatorId),
+    .CreatorRevision  = FixedPcdGet32 (PcdAcpiDefaultCreatorRevision)
+  },
+  .CntControlBasePhysicalAddress = MAX_UINT64,
+  .CntReadBasePhysicalAddress    = MAX_UINT64,
+  .SecurePL1TimerGSIV            = 29,
+  .SecurePL1TimerFlags           = EFI_ACPI_6_6_GTDT_TIMER_FLAG_TIMER_INTERRUPT_POLARITY | EFI_ACPI_6_6_GTDT_TIMER_FLAG_ALWAYS_ON_CAPABILITY,
+  .NonSecurePL1TimerGSIV         = 30,
+  .NonSecurePL1TimerFlags        = EFI_ACPI_6_6_GTDT_TIMER_FLAG_TIMER_INTERRUPT_POLARITY | EFI_ACPI_6_6_GTDT_TIMER_FLAG_ALWAYS_ON_CAPABILITY,
+  .VirtualTimerGSIV              = 27,
+  .VirtualTimerFlags             = EFI_ACPI_6_6_GTDT_TIMER_FLAG_TIMER_INTERRUPT_POLARITY | EFI_ACPI_6_6_GTDT_TIMER_FLAG_ALWAYS_ON_CAPABILITY,
+  .NonSecurePL2TimerGSIV         = 26,
+  .NonSecurePL2TimerFlags        = EFI_ACPI_6_6_GTDT_TIMER_FLAG_TIMER_INTERRUPT_POLARITY | EFI_ACPI_6_6_GTDT_TIMER_FLAG_ALWAYS_ON_CAPABILITY
+};
+
+VOID *ReferenceAcpiTable = (VOID*)&GtdtTable;

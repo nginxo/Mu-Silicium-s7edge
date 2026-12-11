@@ -33,6 +33,7 @@
 #define CMD_AUTOSTOP  (1U << 12)
 #define CMD_WRITE     (1U << 10)
 
+INTN ExFatSelfTest (UINT32 Op, UINT32 A, UINT32 *Out);
 VOID BitI2cSetDelay (UINT32 Us);
 VOID BitI2cSetTen (UINT32 On);
 INTN BitI2cWrite (UINT32 Bus, UINT8 Addr, UINT8 Reg, UINT8 Val);
@@ -1211,6 +1212,10 @@ SdDo (
     Out[0] = (UINT32)St;
     return 0;
   }
+  if (Op == 24) {
+    // xt: prova del driver exFAT (vedi ExFat.c): A = prova, B = argomento
+    return ExFatSelfTest (A, B, Out);
+  }
   if (Op == 3) {
     Rc = Cmd (A, B, C, Resp);
     Out[0] = Resp[0];
@@ -1219,6 +1224,29 @@ SdDo (
     return Rc;
   }
   return -9;
+}
+
+// Automatic bring-up at boot (called once from the debug timer): rails + card + Block IO + firmware FAT binding.
+// Read-only (writes stay off until `sd wen 1`). Returns 0 = volume mounted; <0 = no card / failure (nothing is left half-open).
+// gSdAuto: 0 not tried, else (stage << 16) | (UINT16)code. Stage 1 = mount, 2 = connect, 3 = done.
+UINT32 gSdAuto;
+
+INTN
+SdAutoMount (
+  VOID
+  )
+{
+  UINT32 Out[4];
+  INTN   Rc;
+
+  Rc = SdDo (12, 0, 0, 0, Out);
+  if (Rc != 0) {
+    gSdAuto = (1 << 16) | (UINT16)Rc;
+    return Rc;
+  }
+  Rc = SdDo (13, 0, 0, 0, Out);
+  gSdAuto = (3 << 16) | (UINT16)Out[0];
+  return Rc;
 }
 
 VOID
