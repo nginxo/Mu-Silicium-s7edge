@@ -14,6 +14,8 @@
 #include <Protocol/DebugSupport.h>
 #include <Library/UefiLib.h>
 
+#include "KStub.h"
+
 #define GICD_BASE  0x11001000UL
 #define GICC_BASE  0x11002000UL
 
@@ -95,7 +97,7 @@ __asm__ (
   "  mov w3, #0xFFFF\n"
   "1:\n"
   "  str w3, [x2]\n"
-  // dopo ExitBootServices (INFORM4 nibble alto 0xB o 0xD): traccia 0xD | maschera dei core con voce non nulla nella mailbox (Windows ha tentato l'avvio) | contatore
+  // dopo ExitBootServices (INFORM4 nibble alto 0xB o 0xD): traccia 0xD | R (patch kernel: 0 no, 1 si', 3/4 scartata) | maschera degli slot CPU_ON usati dallo stub | codice d'arresto (16 bit bassi) o contatore
   "  ldr w16, [x8]\n"
   "  lsr w17, w16, #28\n"
   "  cmp w17, #0xB\n"
@@ -104,25 +106,57 @@ __asm__ (
   "  b.ne 5f\n"
   "7:\n"
   "  mov w10, #0\n"
-  "  cbz x7, 8f\n"
+  "  ldr x13, [x0, #0x810]\n"        // base fisica del kernel (0 = non trovato)
+  "  cbz x13, 8f\n"
+  "  movz x14, #0x5900\n"
+  "  movk x14, #0x100, lsl #16\n"    // 0x1005900 = mailbox dello stub (slot da 16 byte)
+  "  add x12, x13, x14\n"
+  "  add x12, x12, #16\n"
   "  mov x11, #1\n"
-  "  add x12, x7, #0x2000\n"
-  "  add x12, x12, #8\n"
   "4:\n"
-  "  ldr x13, [x12]\n"
-  "  cbz x13, 6f\n"
-  "  mov w14, #1\n"
-  "  lsl w14, w14, w11\n"
-  "  orr w10, w10, w14\n"
+  "  ldr x14, [x12]\n"
+  "  cbz x14, 6f\n"
+  "  mov w15, #1\n"
+  "  lsl w15, w15, w11\n"
+  "  orr w10, w10, w15\n"
   "6:\n"
-  "  add x12, x12, #0x1000\n"
+  "  add x12, x12, #16\n"
   "  add x11, x11, #1\n"
   "  cmp x11, #8\n"
   "  b.lo 4b\n"
   "8:\n"
-  "  lsl w10, w10, #16\n"
-  "  and w15, w9, #0xFFFF\n"
+  "  mov w10, #0\n"
+  "  ldr w15, [x0, #0x818]\n"        // R: esito della patch
+  "  and w15, w15, #0xF\n"
+  "  lsl w15, w15, #24\n"
   "  orr w10, w10, w15\n"
+  "  cbz x13, 10f\n"
+  "  ldr w16, [x0, #0x820]\n"        // selettore: quale pezzo da 24 bit riportare
+  "  and w17, w16, #0xF\n"
+  "  mov w14, #3\n"
+  "  mul w17, w17, w14\n"            // scostamento in byte = (sel & 15) * 3
+  "  tbnz w16, #5, 13f\n"
+  "  tbnz w16, #4, 11f\n"
+  "  movz x14, #0xE620\n"
+  "  movk x14, #0xC2, lsl #16\n"     // sel < 16: KiBugCheckData (RVA 0xC2E620)
+  "  b 12f\n"
+  "13:\n"
+  "  movz x14, #0x5950\n"
+  "  movk x14, #0x100, lsl #16\n"    // sel >= 32: slot 5 della mailbox (entry, ctx) a RVA 0x1005950
+  "  b 12f\n"
+  "11:\n"
+  "  movz x14, #0x59F8\n"
+  "  movk x14, #0x100, lsl #16\n"    // sel >= 16: VA della pagina dello stub (RVA 0x10059F8)
+  "12:\n"
+  "  add x14, x13, x14\n"
+  "  add x14, x14, x17\n"
+  "  ldrb w15, [x14]\n"
+  "  ldrb w16, [x14, #1]\n"
+  "  ldrb w17, [x14, #2]\n"
+  "  orr w15, w15, w16, lsl #8\n"
+  "  orr w15, w15, w17, lsl #16\n"
+  "  orr w10, w10, w15\n"
+  "10:\n"
   "  movz w15, #0xD000, lsl #16\n"
   "  orr w10, w10, w15\n"
   "  str w10, [x8]\n"
@@ -145,6 +179,7 @@ __asm__ (
 extern CHAR8 WdtKeepEnd[];
 
 STATIC UINT8 *mKeepPg;
+STATIC UINT32 mNoCpuOn;   // 1 = non accendere i core (modo PSCI puro: li accende Windows con CPU_ON)
 STATIC UINT32 mSkipMask;   // core (CPUInterfaceNumber) non parcheggiati e disabilitati nella MADT (es. il core del guardiano)
 
 STATIC
@@ -219,7 +254,127 @@ PwResetHook (
 
 STATIC EFI_EXIT_BOOT_SERVICES   mOrigEbs;
 STATIC EFI_CPU_ARCH_PROTOCOL   *mCpuP;
+STATIC UINT32                   mKPatch;       // pw boot bit 0x200: patch del kernel in memoria a ExitBootServices (smc di CPU_ON -> stub con context id)
 STATIC UINT32                   mEbsNoWdt;     // pw boot bit 0x10: a ExitBootServices spegne il watchdog (Windows resta acceso)
+
+
+// Cerca in RAM l'immagine di ntoskrnl gia' mappata da winload (riconosciuta dalla routine SMCCC con "smc #0", da MZ all'inizio e da
+// un padding vuoto dove va lo stub) e vi applica la patch: il file su disco resta quello firmato originale.
+// Ritorna 0 = non trovata, 1 = patchata, 2..4 = trovata ma scartata (controlli).
+STATIC UINT8 mMapBuf[24 * 1024];
+STATIC UINT32 mSel;    // selettore del guardiano (Mode bit 12-15, +16 con bit 0x400)
+STATIC UINT64 mKBase;   // base fisica di ntoskrnl trovata (per il guardiano)
+
+STATIC
+UINT32
+KernelPatchInMemory (
+  VOID
+  )
+{
+  UINTN                  MapSize = sizeof (mMapBuf);
+  UINTN                  Key, DescSize;
+  UINT32                 Ver;
+  EFI_MEMORY_DESCRIPTOR  *D;
+  UINTN                  Cnt, I;
+  UINT32                 Result = 0;
+  STATIC CONST UINT32    Pat[4] = { 0xD10043FF, 0xF90003E7, 0xD4000003, 0xF94003E7 };   // sub sp,sp,#16; str x7,[sp]; smc #0; ldr x7,[sp]
+
+  if (EFI_ERROR (gBS->GetMemoryMap (&MapSize, (EFI_MEMORY_DESCRIPTOR *)mMapBuf, &Key, &DescSize, &Ver))) {
+    return 0;
+  }
+  Cnt = MapSize / DescSize;
+  for (I = 0; I < Cnt; I++) {
+    UINT64  Ph, End, A;
+    D = (EFI_MEMORY_DESCRIPTOR *)(mMapBuf + I * DescSize);
+    if (D->Type == EfiConventionalMemory || D->Type == EfiMemoryMappedIO || D->Type == EfiMemoryMappedIOPortSpace || D->Type == EfiReservedMemoryType) {
+      continue;
+    }
+    Ph  = D->PhysicalStart;
+    End = Ph + D->NumberOfPages * 4096ULL;
+    for (A = Ph; A + 16 <= End; A += 4) {
+      volatile UINT32 *P = (volatile UINT32 *)(UINTN)A;
+      UINT64          Base;
+      UINT32          K;
+      if (P[0] != Pat[0] || P[1] != Pat[1] || P[2] != Pat[2] || P[3] != Pat[3]) {
+        continue;
+      }
+      if (A < KSTUB_SMC_RVA - 8) {
+        continue;
+      }
+      Base = A + 8 - KSTUB_SMC_RVA;                       // la parola smc e' a RVA KSTUB_SMC_RVA, il pattern parte 8 byte prima
+      if ((Base & 0xFFF) != 0 || *(volatile UINT16 *)(UINTN)Base != 0x5A4D) {
+        continue;                                          // non e' l'immagine mappata (es. copia grezza del file)
+      }
+      mKBase = Base;
+      if (*(volatile UINT32 *)(UINTN)(Base + KSTUB_SMC_RVA + 0x40) != 0xD4000002) {
+        Result = 3;                                        // manca la gemella hvc a +0x40: layout diverso
+        continue;
+      }
+      for (K = 0; K < KSTUB_WORDS + 4; K++) {
+        if (*(volatile UINT32 *)(UINTN)(Base + KSTUB_CAVE_RVA + K * 4) != 0) {
+          break;
+        }
+      }
+      if (K < KSTUB_WORDS + 4) {
+        Result = 4;                                        // il padding non e' vuoto
+        continue;
+      }
+      for (K = 0; K < KSTUB_WORDS; K++) {
+        *(volatile UINT32 *)(UINTN)(Base + KSTUB_CAVE_RVA + K * 4) = mKStub[K];
+      }
+      *(volatile UINT32 *)(UINTN)(Base + KSTUB_SMC_RVA) = KSTUB_BRANCH;
+      WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)(Base + KSTUB_CAVE_RVA), KSTUB_WORDS * 4);
+      WriteBackInvalidateDataCacheRange ((VOID *)(UINTN)(Base + KSTUB_SMC_RVA), 4);
+      InvalidateInstructionCache ();
+      return 1;
+    }
+  }
+  return Result;
+}
+
+
+// Cerca l'immagine di ntoskrnl in RAM (anche gia' patchata: la terza parola puo' essere smc o il salto) e ne ritorna la base fisica (0 = non trovata).
+STATIC
+UINT64
+FindKernelBase (
+  VOID
+  )
+{
+  UINTN                  MapSize = sizeof (mMapBuf);
+  UINTN                  Key, DescSize, Cnt, I;
+  UINT32                 Ver;
+  EFI_MEMORY_DESCRIPTOR  *D;
+
+  if (EFI_ERROR (gBS->GetMemoryMap (&MapSize, (EFI_MEMORY_DESCRIPTOR *)mMapBuf, &Key, &DescSize, &Ver))) {
+    return 0;
+  }
+  Cnt = MapSize / DescSize;
+  for (I = 0; I < Cnt; I++) {
+    UINT64  A, End;
+    D = (EFI_MEMORY_DESCRIPTOR *)(mMapBuf + I * DescSize);
+    if (D->Type == EfiMemoryMappedIO || D->Type == EfiMemoryMappedIOPortSpace) {
+      continue;
+    }
+    End = D->PhysicalStart + D->NumberOfPages * 4096ULL;
+    // un'immagine kernel comincia a un confine di pagina con MZ: si cerca solo li' (veloce), poi si controllano le parole note
+    for (A = D->PhysicalStart; A + 0x1000 <= End; A += 0x1000) {
+      volatile UINT32 *P = (volatile UINT32 *)(UINTN)A;
+      if ((P[0] & 0xFFFF) != 0x5A4D) {
+        continue;
+      }
+      if (A + KSTUB_SMC_RVA + 0x44 > End) {
+        continue;
+      }
+      if (*(volatile UINT32 *)(UINTN)(A + KSTUB_SMC_RVA - 8) == 0xD10043FF &&
+          *(volatile UINT32 *)(UINTN)(A + KSTUB_SMC_RVA - 4) == 0xF90003E7 &&
+          *(volatile UINT32 *)(UINTN)(A + KSTUB_SMC_RVA + 4) == 0xF94003E7 &&
+          *(volatile UINT32 *)(UINTN)(A + KSTUB_SMC_RVA + 0x40) == 0xD4000002) {
+        return A;
+      }
+    }
+  }
+  return 0;
+}
 
 // Windows (winload) chiama ExitBootServices: da qui il tick UEFI e i nostri gestori non esistono piu'.
 // Segna lo stato (INFORM4 = 0xB | ultimo LBA letto), toglie i ganci (la loro memoria viene liberata) e da' al
@@ -234,8 +389,18 @@ PwEbsHook (
 {
   UINT32  Last = MmioRead32 (PW_I4) & 0x0FFFFFFFU;
 
-  MmioWrite32 (PW_I4, 0xB0000000U | Last);
   MmioWrite32 (0x10020008, 0xFFFF);
+  if (mKPatch) {
+    UINT32  R = KernelPatchInMemory ();      // 0 non trovata, 1 patchata, 3/4 scartata
+    Last = (Last & 0x00FFFFFFU) | (R << 24);
+    if (mKeepPg != NULL) {
+      *(volatile UINT64 *)(mKeepPg + 0x810) = mKBase;
+      *(volatile UINT64 *)(mKeepPg + 0x818) = R;
+      *(volatile UINT32 *)(mKeepPg + 0x820) = mSel;
+      WriteBackInvalidateDataCacheRange (mKeepPg + 0x800, 64);
+    }
+  }
+  MmioWrite32 (PW_I4, 0xB0000000U | (Last & 0x0FFFFFFFU));
   if (mEbsNoWdt) {
     MmioWrite32 (0x10020000, 0);     // WTCON = 0: watchdog fermo. Se Windows si pianta serve il reset a mano (Vol Giu + Power)
   }
@@ -387,7 +552,7 @@ STATIC INTN ParkDo (UINT32 A, UINT32 *Out)
   // accende i core 1..7 con CPU_ON verso il codice copiato
   for (I = 1; I < 8; I++) {
     UINT64 R;
-    if (mSkipMask & (1U << I)) {
+    if ((mSkipMask & (1U << I)) || mNoCpuOn) {
       continue;
     }
     R = Psci (0xC4000003, mMpidr[I], (UINT64)(UINTN)mPark, 0);
@@ -423,8 +588,8 @@ STATIC INTN ParkDo (UINT32 A, UINT32 *Out)
         CopyMem (Madt + Off + 24, &Pa, 8);
       } else if (Ci < 8) {
         Fl = 1;                                 // enabled
-        Pv = 1;                                 // parking protocol versione 1
-        Pa = (UINT64)(UINTN)(mPark + 4096 * (1 + Ci));
+        Pv = mNoCpuOn ? 0 : 1;                  // parking protocol versione 1 (0 in modo PSCI puro)
+        Pa = mNoCpuOn ? 0 : (UINT64)(UINTN)(mPark + 4096 * (1 + Ci));
         CopyMem (Madt + Off + 12, &Fl, 4);
         CopyMem (Madt + Off + 16, &Pv, 4);
         CopyMem (Madt + Off + 24, &Pa, 8);
@@ -588,6 +753,73 @@ PwDo (
       }
       return 0;
     }
+    case 12: { // fs: diagnostica dei volumi SimpleFileSystem: Out = [quanti, OpenVolume ok, hanno \S7.TXT, hanno \EFI]
+      EFI_HANDLE  *Hf = NULL;
+      UINTN        Nf = 0, If;
+      UINT32       Ok = 0, T = 0, E = 0;
+
+      if (EFI_ERROR (gBS->LocateHandleBuffer (ByProtocol, &gEfiSimpleFileSystemProtocolGuid, NULL, &Nf, &Hf))) {
+        return -1;
+      }
+      for (If = 0; If < Nf; If++) {
+        EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs;
+        EFI_FILE_PROTOCOL               *Rt, *Fl;
+
+        if (EFI_ERROR (gBS->HandleProtocol (Hf[If], &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) || EFI_ERROR (Fs->OpenVolume (Fs, &Rt))) {
+          continue;
+        }
+        Ok++;
+        if (!EFI_ERROR (Rt->Open (Rt, &Fl, L"\\S7.TXT", EFI_FILE_MODE_READ, 0))) {
+          T++;
+          Fl->Close (Fl);
+        }
+        if (!EFI_ERROR (Rt->Open (Rt, &Fl, L"\\EFI", EFI_FILE_MODE_READ, 0))) {
+          E++;
+          Fl->Close (Fl);
+        }
+        Rt->Close (Rt);
+      }
+      FreePool (Hf);
+      Out[0] = (UINT32)Nf; Out[1] = Ok; Out[2] = T; Out[3] = E;
+      return 0;
+    }
+    case 11: { // mmap A: descrittore della mappa di memoria UEFI che contiene la pagina A (indirizzo >> 12): tipo, inizio>>12, pagine, attributi
+      UINTN                  MapSize = sizeof (mMapBuf);
+      UINTN                  Key, DescSize, Cnt, I;
+      UINT32                 Ver;
+      EFI_MEMORY_DESCRIPTOR  *D;
+      UINT64                 Pa = (UINT64)A << 12;
+
+      if (EFI_ERROR (gBS->GetMemoryMap (&MapSize, (EFI_MEMORY_DESCRIPTOR *)mMapBuf, &Key, &DescSize, &Ver))) {
+        return -1;
+      }
+      Cnt = MapSize / DescSize;
+      for (I = 0; I < Cnt; I++) {
+        D = (EFI_MEMORY_DESCRIPTOR *)(mMapBuf + I * DescSize);
+        if (Pa >= D->PhysicalStart && Pa < D->PhysicalStart + D->NumberOfPages * 4096ULL) {
+          Out[0] = D->Type; Out[1] = (UINT32)(D->PhysicalStart >> 12); Out[2] = (UINT32)D->NumberOfPages; Out[3] = (UINT32)D->Attribute;
+          return 0;
+        }
+      }
+      return -2;
+    }
+    case 10: { // kbc A: dopo un crash legge dalla RAM il kernel di Windows (codice d'arresto, stato della patch, mailbox PSCI dello stub)
+      UINT64  Bs = FindKernelBase ();
+      volatile UINT32 *K = (volatile UINT32 *)(UINTN)(Bs + 0xC2E620ULL);        // KiBugCheckData: [0]=codice, poi 4 parametri a 64 bit
+      volatile UINT32 *M = (volatile UINT32 *)(UINTN)(Bs + 0x1005900ULL);       // mailbox dello stub: 8 slot da 16 byte (entry, ctx)
+
+      if (Bs == 0) {
+        Out[0] = 0; Out[1] = 0; Out[2] = 0; Out[3] = 0;
+        return -2;
+      }
+      switch (A) {
+        case 0:  Out[0] = (UINT32)(Bs >> 12); Out[1] = *(volatile UINT32 *)(UINTN)(Bs + KSTUB_SMC_RVA); Out[2] = *(volatile UINT32 *)(UINTN)(Bs + KSTUB_CAVE_RVA); Out[3] = K[0]; break;
+        case 1:  Out[0] = K[2]; Out[1] = K[4]; Out[2] = K[6]; Out[3] = K[8]; break;           // parametri 1..4 (32 bit bassi)
+        case 2:  Out[0] = *(volatile UINT32 *)(UINTN)(Bs + 0x1005800ULL); Out[1] = M[16]; Out[2] = M[18]; Out[3] = M[20]; break;   // trampolino, slot 4 entry/ctx, slot 5 entry
+        default: Out[0] = M[22]; Out[1] = M[24]; Out[2] = M[26]; Out[3] = M[21]; break;   // slot 5 ctx, slot 6 entry/ctx, slot 5 entry alto
+      }
+      return 0;
+    }
     case 8:    // park A
       return ParkDo (A, Out);
     case 9:    // wake K
@@ -704,6 +936,7 @@ PwBoot (
       if (Mode & 0x80) {
         mSkipMask |= 0xFCU;                  // solo il core 1 parcheggiato (2..7 fuori)
       }
+      mNoCpuOn = (Mode & 0x100) ? 1 : 0;       // bit 0x100: MADT con core abilitati, nessun parcheggio, PSCI nel FADT (usare con bit0 = 0)
       ParkDo (Mode & 1, Dummy);
     }
     St = gBS->LoadImage (FALSE, gImageHandle, Dp, NULL, 0, &Img);
@@ -741,6 +974,8 @@ PwBoot (
       }
       mCpuP = Cpu;
       mEbsNoWdt = (Mode & 0x10) ? 1 : 0;
+      mKPatch   = (Mode & 0x200) ? 1 : 0;
+      mSel      = ((Mode >> 12) & 0xF) | ((Mode & 0x400) ? 0x10 : 0) | ((Mode & 0x800) ? 0x20 : 0);
       if (Mode & 0x20) {
         Out[1] = (UINT32)PwKeeper (300, 0x103, (Mode & 4) ? 0 : (UINT64)(UINTN)mPark);   // core 3 accarezza il watchdog per 300 s (0 = avviato)
       } else if (Mode & 8) {

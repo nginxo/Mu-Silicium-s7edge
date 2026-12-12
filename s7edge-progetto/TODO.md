@@ -1,4 +1,4 @@
-# TODO (riscritto l'11 dicembre 2026)
+# TODO (riscritto l'11 dicembre 2026, aggiornato il 12 dicembre all'alba)
 
 Il vecchio TODO (tre sezioni sovrapposte, parte superata) e' in `archivio\TODO-fino-11dic-1030.md`, con il piano musica M1-M12 completo.
 Le cose gia' fatte stanno in `STATO.md`, non qui. Priorita': **A** = sblocca Windows, **B** = utile presto, **C** = lungo termine.
@@ -18,7 +18,7 @@ Ogni ciclo dura circa 13 minuti (`strumenti\telefono\ciclo.ps1 -Image ... -Test 
 | Componente | UEFI | Windows | Cosa fare | Pr. |
 |------------|------|---------|-----------|-----|
 | **CPU / SMP** | CPU_ON su 8 core, parcheggio ACPI, GIC | **1 sola CPU**; con `pw boot 11/21` WinPE si pianta dopo `ver` | provare `pw boot 61`/`e1`; capire se Windows tollera PSCI 0.1 Samsung (VERSION=-1) e il risveglio da IPI | A |
-| **Storage UFS** | lettura ~480 MiB/s, init manuale, niente BlockIO, errore fatale (OCS=7) dopo un blocco | `ufsexy.sys` storport: disco + 18 partizioni **in sola lettura**; polling (IE=0), 1 LUN, 1 slot; scritture bloccate | vedi sezione 2 | A |
+| **Storage UFS** | **Block IO in lettura (`ufs bio`), 18 partizioni e FAT16 della CACHE montati, esegue un EFI dalla memoria interna** (12 dic); manca init automatico e recuperabile (OCS=7) | `ufsexy.sys` storport: lettura + **scrittura sulla CACHE provata** (format FAT16, file, dismount); `ufsexy-win` (CACHE+USERDATA) compilato, NON usato | vedi `vault\14-installazione-windows.md`: serve immagine Windows, partizione (USERDATA = perdita Android), avvio da UFS | A |
 | **Crash al montaggio automatico** | - | BSOD quando Windows monta le partizioni Android (aggirato con `san policy=OfflineAll`) | lanciare `mounttest`; se serve: StartIo ricorsivo da NextRequest, MDL mai rilasciata in `GetVa` (possibile perdita) | A |
 | **Cache e SMP** | - | `ufsexy` usa `DcFlushAll` (set/way), valido solo con 1 CPU | quando parte l'SMP: pulizia per indirizzo virtuale su ogni DMA. **Dipendenza dell'SMP, da non dimenticare** | A |
 | **Tasti** | luci si; tasti mai provati con le dita | `s7keys.sys` (GPIO, contatori nel registro); mai eseguito con dita | `keytest` con una persona | A |
@@ -27,7 +27,7 @@ Ogni ciclo dura circa 13 minuti (`strumenti\telefono\ciclo.ps1 -Image ... -Test 
 | **USB** | gadget ADB (solo debug) | nessun driver (ne' host ne' gadget) | USB host per tastiera, gadget RNDIS/mass storage | B |
 | **Display** | framebuffer lasciato da S-Boot, 30 fps | solo quel framebuffer, nessun driver pannello | driver pannello; 60 fps richiede clock CMU_DISP/DSIM (vault\04) | B |
 | **Spegnimento / riavvio** | - | **non verificato** che Windows sappia spegnere o riavviare (PSCI SYSTEM_OFF/RESET); oggi il reset lo fa il guardiano WDT | provare `shutdown /r` e `/s` in WinPE | B |
-| **Windows su UFS** | niente BlockIO su UFS | WinPE gira solo in RAM (X: da microSD) | partizione di installazione, avvio persistente, BlockIO UFS, menu di scelta con ritorno ad Android | B |
+| **Windows su UFS** | UEFI vede le partizioni e avvia EFI da FAT sulla UFS | WinPE ancora solo in RAM (X: da microSD) | **non c'e' un'immagine Windows completa sul PC** (serve OK a scaricarla); scegliere la partizione; poi `dism /apply-image`, `bcdboot`, ufsexy come driver di avvio | B |
 | **Firma driver** | - | tutto va con testsigning + certificato di test nel boot.wim | strada per un uso normale (firma vera o test-signing permanente) | C |
 | **Rete (Wi-Fi/BT)** | - | assente | driver | C |
 | **Audio** | tono 1 kHz su auricolare e altoparlante | assente | piano M1-M12 in archivio; driver WDF/ACX solo dopo SMP/ACPI stabili | C |

@@ -33,6 +33,8 @@ add '$P/out/winufs/s7touch.cat' /Windows/System32/s7touch.cat
 add '$P/out/winufs/s7touch.sys' /Windows/System32/s7touch.sys
 add '$P/sorgenti/wintouch/s7touch.inf' /Windows/System32/s7touch.inf
 U
+[ -f "$P/out/S7Hello.efi" ] && echo "add '$P/out/S7Hello.efi' /Windows/System32/S7Hello.efi" >> /tmp/upd.txt
+if [ -f "$P/out/kpatch.flag" ]; then echo "add '$P/out/nt/ntoskrnl-psci.exe' /Windows/System32/ntoskrnl.exe" >> /tmp/upd.txt; echo "KERNEL PATCHATO (psci)"; else echo "add '$P/out/nt/ntoskrnl.exe' /Windows/System32/ntoskrnl.exe" >> /tmp/upd.txt; echo "kernel originale"; fi
 wimlib-imagex update $W 1 < /tmp/upd.txt 2>&1 | tail -2
 # hive SYSTEM e SOFTWARE: ripartono puliti dal boot.wim originale; il certificato di test va tra i trusted
 O=/mnt/c/WinPE_19041/media/sources/boot.wim

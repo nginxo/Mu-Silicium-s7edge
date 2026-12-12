@@ -181,13 +181,19 @@ static VOID DcRange(PVOID P, ULONG L)
     __asm__ volatile ("dsb sy" : : : "memory");
 }
 
-static PVOID GetVa(PUFSX E, PSCSI_REQUEST_BLOCK Srb)
+/* Se l'MDL non era gia' mappato lo mappiamo noi e lo restituiamo in *Mapped: va smappato a fine richiesta (MmUnmapLockedPages),
+   altrimenti restano riferimenti pendenti sulle pagine del chiamante e all'uscita del processo c'e' la schermata blu 0x1A_3453
+   (tabelle di pagina di un processo terminato ancora referenziate). */
+static PVOID GetVa(PUFSX E, PSCSI_REQUEST_BLOCK Srb, PMDL *Mapped)
 {
     PVOID Mdl = NULL, V;
+    *Mapped = NULL;
     TRACE(0x61, 0);
     if (StorPortGetOriginalMdl(E, Srb, &Mdl) == 0 && Mdl != NULL) {
+        BOOLEAN Pre = (((PMDL)Mdl)->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_SOURCE_IS_NONPAGED_POOL)) != 0;
         TRACE(0x62, 0);
         V = MmGetSystemAddressForMdlSafe((PMDL)Mdl, NormalPagePriority | MdlMappingNoExecute);
+        if (V != NULL && !Pre) *Mapped = (PMDL)Mdl;
         TRACE(0x63, V != NULL);
         return V;
     }
@@ -542,6 +548,7 @@ BOOLEAN UfsStartIo(PVOID Ext, PSCSI_REQUEST_BLOCK Srb)
         LONG  Rc;
         PSTOR_SCATTER_GATHER_LIST Sg = NULL;
         PVOID Va = NULL;
+        PMDL  MappedMdl = NULL;
 
         if (Srb->PathId != 0 || Srb->TargetId != 0 || Srb->Lun != 0 || !E->Ready) { Done(E, Srb, SRB_STATUS_NO_DEVICE); return TRUE; }
         RtlZeroMemory(Cdb, 16);
@@ -562,6 +569,9 @@ BOOLEAN UfsStartIo(PVOID Ext, PSCSI_REQUEST_BLOCK Srb)
                     Cnt = ((ULONGLONG)Cdb[10] << 24) | ((ULONGLONG)Cdb[11] << 16) | ((ULONGLONG)Cdb[12] << 8) | Cdb[13];
                 }
                 if (Cnt != 0 && Lba >= CACHE_LBA_LO && Lba + Cnt - 1 <= CACHE_LBA_HI) Ok = TRUE;
+#ifdef WRITE_RANGE2_LO
+                if (Cnt != 0 && Lba >= WRITE_RANGE2_LO && Lba + Cnt - 1 <= WRITE_RANGE2_HI) Ok = TRUE;   /* secondo intervallo consentito (solo con -DWRITE_RANGE2_*, es. USERDATA per l'installazione) */
+#endif
             }
             if (Ok) goto write_allowed;
         }
@@ -624,7 +634,7 @@ write_allowed:
             if (Sg == NULL) { Done(E, Srb, SRB_STATUS_ERROR); return TRUE; }
         }
         Va = Srb->DataBuffer;
-        if (Dir != 0 && Va == NULL) { Va = GetVa(E, Srb); }
+        if (Dir != 0 && Va == NULL) { Va = GetVa(E, Srb, &MappedMdl); }
         if (Dir != 0) { TRACE(0x70, Cdb[0]); DcFlushAll(); TRACE(0x71, Cdb[0]); }      /* prima: dati sporchi in RAM, nessuna linea sul buffer */
         Rc = UfsExec(E, 0, Cdb, Srb->CdbLength, Dir, Dir ? Srb->DataTransferLength : 0, Sg, 0, Sense, &SenseLen);
         if (Cdb[0] == 0x28 || Cdb[0] == 0x2A) {
@@ -648,6 +658,7 @@ write_allowed:
             }
         }
         if (Dir == 2) { TRACE(0x72, Cdb[0]); DcFlushAll(); TRACE(0x73, Cdb[0]); }      /* dopo: la CPU deve rileggere dalla RAM */
+        if (MappedMdl != NULL) { MmUnmapLockedPages(MappedMdl->MappedSystemVa, MappedMdl); MappedMdl = NULL; }
         LOGV(0xB0000000u | ((ULONG)Cdb[0] << 16) | ((ULONG)Rc & 0xFFFF));
         if (Rc == 2 && SenseLen >= 14) LOGV(0xB8000000u | ((ULONG)(Sense[2] & 0xF) << 16) | ((ULONG)Sense[12] << 8) | Sense[13]);
         if (Rc < 0) {
@@ -737,6 +748,33 @@ static VOID BcInit(VOID)
     Dbg(0, "E2_bc", 0);
 }
 
+/* sonda SMP (sola lettura): quanti processori vede Windows e quali core sono accesi nel PMU (0x105C2004 + ((cluster<<2)|cpu)*0x80, 0x0006000f = acceso) */
+static VOID SmpProbe(VOID)
+{
+    PHYSICAL_ADDRESS Pm;
+    volatile ULONG *P;
+    ULONG I, Mask = 0;
+    Pm.QuadPart = 0x105C2000ULL;
+    Dbg(0, "S0_active", KeQueryActiveProcessorCountEx(0xFFFF));
+    Dbg(0, "S0b_max", KeQueryMaximumProcessorCountEx(0xFFFF));
+    P = (volatile ULONG *)MmMapIoSpace(Pm, 0x1000, MmNonCached);
+    if (P == NULL) { Dbg(0, "S1_pmu", 0); return; }
+    for (I = 0; I < 8; I++) {
+        ULONG V = READ_REGISTER_ULONG((PULONG)((PUCHAR)P + 4 + ((((I & 4) ? 1 : 0) << 2) | (I & 3)) * 0x80));
+        if ((V & 0xF) == 0xF) Mask |= 1u << I;
+        switch (I) {
+        case 0: Dbg(0, "S2_pmu_c0", V); break;
+        case 1: Dbg(0, "S2_pmu_c1", V); break;
+        case 2: Dbg(0, "S2_pmu_c2", V); break;
+        case 3: Dbg(0, "S2_pmu_c3", V); break;
+        case 4: Dbg(0, "S2_pmu_c4", V); break;
+        default: break;
+        }
+    }
+    Dbg(0, "S1_pmu_on_mask", Mask);
+    MmUnmapIoSpace((PVOID)P, 0x1000);
+}
+
 ULONG DriverEntry(PVOID DriverObject, PVOID RegistryPath)
 {
     HW_INITIALIZATION_DATA H;
@@ -751,6 +789,7 @@ ULONG DriverEntry(PVOID DriverObject, PVOID RegistryPath)
     ObReferenceObject(DriverObject);   /* il work item di log non deve sopravvivere al driver */
     Dbg(0, "E0_driverentry", 1);
     BcInit();
+    SmpProbe();
     RtlZeroMemory(&H, sizeof(H));
     H.HwInitializationDataSize = sizeof(H);
     H.AdapterInterfaceType = ACPIBus;   /* 17, come fa storufs.sys */

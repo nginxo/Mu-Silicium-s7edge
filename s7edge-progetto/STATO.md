@@ -89,3 +89,26 @@ NON fatto (o non provato con Windows): ACPI/SMP/GIC (fatti e provati in UEFI, no
 - microSD: PMIC principale su hsi2c_15 (pin etc0, I2C software bus 3, addr 0x66); rail con `iw`; FIFO dwmmc a 64 bit (leggere 0x200 e poi la parola alta 0x204); CMU_TOP 0x10570480 a 0 (altrimenti clock /16); IDMAC funziona solo dopo SMC FMP_SECURITY + MPSCTRL0=0xF1 (copiato dal kernel vendor dw_mmc-exynos.c); FIFOTH=0x401F0020 in scrittura; DiskIo/Partition/Fat aggiunti con patch-disk.py (vault\03).
 - Blocchi sul logo (t39-t43): mappa di memoria con voci duplicate (patch-sd.py aggiungeva le stesse voci a ogni build); corretto + guardia.
 - Audio: pin AIF1/AIF4 del codec vanno sulla funzione audio (0x2000/0x6000), non GPIO; ID codec 0x6364 via SPI bit-bang; FLL1 da 26 MHz (vault\06).
+
+
+## 11 dic sera: SMP, prove con pw boot (tutte con WinPE stabile)
+- `pw boot 61`, `e1` (parcheggio ACPI, FADT senza PSCI) e `160` (PSCI puro, nuovo bit 0x100 = MADT con core abilitati, nessun CPU_ON dall'UEFI): in tutti i casi **CPU n. 1**. Windows non si pianta piu' (con 11/21 si fermava dopo `ver`).
+- `mounttest` (senza san policy): nessun BSOD, volumi M:..T: montati (una sola prova, da ripetere).
+- Il parser di `pw boot` ora accetta modi a 3 cifre hex (UsbGadget.c); immagine UEFI `out\boot-t125.img`.
+- Sonda SMP in `ufsexy.sys` (`SmpProbe`, registro `Z_S*`; test `smpinfo`) con modo 160: Windows riporta processori attivi = 1 e **massimo = 1**; PMU: core A53 0x100 acceso (boot), 0x103 acceso (guardiano WDT), **0x101 acceso** pur non avendolo acceso l'UEFI in quel modo, 0x102 spento. Lettura (ipotesi, non provata): Windows ha chiamato PSCI `CPU_ON` per il core 0x101, il firmware lo ha acceso, ma il core non si e' presentato (entry senza context id in x0 => fallimento), e Windows ha rinunciato.
+- Prossimi passi possibili: capire cosa c'e' in x0 / dove salta il core 0x101 (UEFI in ascolto sul core), oppure patchare il codice di avvio dei core secondari nell'HAL del WinPE per ricavare il contesto dal MPIDR.
+
+
+## 12 dic (notte): SMP approfondito, scrittura UFS da Windows, Block IO UFS in UEFI
+- **Scrittura UFS da Windows: FUNZIONA** (ufsexy-wcache, solo CACHE = sda15, LBA 1148928..1200127, 200 MB). `diskpart` ha formattato la partizione 15 in FAT16 ("successfully formatted"), Windows ha creato `\EFI\BOOT\BOOTAA64.EFI` e `\S7.TXT` e li ha riletti. FAT32 NON ci sta (settori da 4 KB: serve > 268 MB), FAT16 si'. Il boot sector FAT16 e' visibile dall'UEFI nel blocco 0x118800 (`ufs rd 0 118800 1` + `peek`). Il driver blocca tutto il resto (FORMAT UNIT, UNMAP, WRITE SAME...). Mappa reale: sda15=CACHE 200 MB @4488 MB, sda16=HIDDEN 100 MB, sda18=USERDATA 25 GB, sda5=BOOT 40 MB.
+- Trappola: la lettera R: e' gia' occupata da un altro volume (HIDDEN): non fare `assign letter=R`; il volume formattato prende Q: da solo. `findstr` non esiste in WinPE (c'e' `find`).
+- **UEFI: Block IO su UFS** (`ufs bio`, sorgenti\ufs\Ufs.c): LUN 0, 4096 B, sola lettura, con la correzione dell'header GPT (HeaderSize 92 + CRC) come in Windows. Risultato: 18 partizioni riconosciute da PartitionDxe (handle Block IO 3 -> 23) e un nuovo volume SimpleFileSystem (2 -> 3). Corretto anche un bug vecchio: il ramo `ufs` in UsbGadget.c era duplicato con corpo vuoto (i comandi `ufs ...` non rispondevano nelle build recenti).
+- Nuovi comandi UEFI: `pw kbc N`, `pw mmap PFN`, `pw fs`, `ufs bio`; `pw boot` accetta modi a 4 cifre (bit 0x100 = PSCI puro con MADT piena, 0x200 = patch del kernel in memoria, selettore INFORM4 nei bit 12-15/0x400/0x800).
+- **SMP**: kernel su disco modificato = rifiutato (firma). Patch in memoria dall'UEFI a ExitBootServices (stub in strumenti\ntpatch, base kernel 0xFFFFF801EE400000): Windows chiama CPU_ON(0x101) via lo stub (ctx 0xB120A000), il core parte (SMPEN gia' attivo, CPUECTLR=0x40), ma quando esegue il codice di avvio di Windows c'e' BSOD 0xBE (P1=0xFFFF8800386991C0, PTE 0x00600000BE800000: pagina fisica 0xBE800000 = EfiBootServicesData, P3=trap frame). Causa non trovata. Con il trampolino che si ferma (`b .`) nessun BSOD, WinPE a 1 CPU.
+- microSD: un errore di I/O transitorio in scrittura (dd), risolto al secondo tentativo del ciclo.
+
+## 12 dic (notte, dopo le 05): il giro Windows -> UFS -> UEFI e' chiuso
+- **Crash 0x1A_3453 trovato e corretto**: `GetVa` in ufsexy.c mappava l'MDL del chiamante e non lo smappava; quando un processo (fsutil) usciva restavano riferimenti sulle pagine (bug check 0x1A, P1 0x3453, documentato da Microsoft). Ora, se la mappatura l'ho creata io, la rilascio a fine richiesta (`MmUnmapLockedPages`). Con la correzione: `format` + copia + `fsutil volume dismount` senza BSOD.
+- **UEFI legge cio' che Windows ha scritto**: dopo `ufs init; ufs ssu 1; ufs v 2; ufs bio`, `pw fs` vede 3 volumi SimpleFileSystem di cui uno con `\S7.TXT` e `\EFI`; `pw boot 2 /EFI/BOOT/BOOTAA64.EFI` carica l'EFI dalla CACHE (FAT16 sulla UFS) e `pw boot 4 ...` lo esegue (S7Hello restituisce 0x7357).
+- Le prove con patch del kernel in memoria alterano diskpart ("parameter is incorrect"): per le prove di storage usare modo 24 senza patch.
+- INFORM7 (0x105C081C) si scrive ma viene riscritto al boot: inutilizzabile come canale di traccia.

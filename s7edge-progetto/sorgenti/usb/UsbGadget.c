@@ -704,6 +704,15 @@ ShellCmd (
     } else if (End - C >= 4 && CompareMem (C, "park", 4) == 0) {
       Op = 8;
       C += 4;
+    } else if (End - C >= 2 && CompareMem (C, "fs", 2) == 0) {
+      Op = 12;
+      C += 2;
+    } else if (End - C >= 4 && CompareMem (C, "mmap", 4) == 0) {
+      Op = 11;
+      C += 4;
+    } else if (End - C >= 3 && CompareMem (C, "kbc", 3) == 0) {
+      Op = 10;
+      C += 3;
     } else if (End - C >= 4 && CompareMem (C, "wake", 4) == 0) {
       Op = 9;
       C += 4;
@@ -719,11 +728,11 @@ ShellCmd (
         C++;
       }
       {
-        // modo = 1 o 2 cifre esadecimali seguite da spazio (es. "4", "c", "1c")
+        // modo = da 1 a 3 cifre esadecimali seguite da spazio (es. "4", "c", "1c")
         UINT32 Nd = 0, V = 0;
         CONST CHAR8 *D = C;
 
-        while (D < End && Nd < 3) {
+        while (D < End && Nd < 4) {
           UINT32 X;
           if (*D >= '0' && *D <= '9') {
             X = (UINT32)(*D - '0');
@@ -736,7 +745,7 @@ ShellCmd (
           Nd++;
           D++;
         }
-        if (Nd >= 1 && Nd <= 2 && D < End && *D == ' ') {
+        if (Nd >= 1 && Nd <= 4 && D < End && *D == ' ') {
           Md = V;
           C = D + 1;
         }
@@ -762,7 +771,7 @@ ShellCmd (
     Line[K++] = '\n';
     Line[K]   = 0;
     Say (1, Host, Line);
-  } else if (End - C >= 3 && CompareMem (C, "ufs", 3) == 0) {  } else if (End - C >= 3 && CompareMem (C, "ufs", 3) == 0) {
+  } else if (End - C >= 3 && CompareMem (C, "ufs", 3) == 0) {
     UINT32 Out[4];
     UINT32 Op = 99;
     INTN   Rc;
@@ -785,6 +794,8 @@ ShellCmd (
       Op = 3;
     } else if (End - C >= 2 && CompareMem (C, "rd", 2) == 0) {
       Op = 4;
+    } else if (End - C >= 3 && CompareMem (C, "bio", 3) == 0) {
+      Op = 7;
     } else if (End - C >= 5 && CompareMem (C, "bench", 5) == 0) {
       Op = 6;
     } else if (End - C >= 1 && C[0] == 'v') {

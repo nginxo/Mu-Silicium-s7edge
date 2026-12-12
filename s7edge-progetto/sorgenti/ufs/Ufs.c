@@ -12,6 +12,8 @@
 #include <Library/CacheMaintenanceLib.h>
 #include <Library/IoLib.h>
 #include <Library/UefiBootServicesTableLib.h>
+#include <Protocol/BlockIo.h>
+#include <Protocol/DevicePath.h>
 
 #define UFS_BASE   0x155A0000UL
 #define U_IS       0x20
@@ -211,6 +213,192 @@ UfsExec (
   return (INTN)C[Resp + 7];
 }
 
+
+// ---- Block IO sul disco UFS (LUN 0, sola lettura, blocchi da 4096 byte) ---------------------------------------------------------
+// Pubblicato da "ufs bio". La GPT Samsung ha HeaderSize = 512 (non 92): come in Windows, in lettura l'intestazione viene corretta
+// (HeaderSize = 92 e CRC32 ricalcolato) cosi' PartitionDxe e bootmgr la accettano. Sul disco non si scrive niente.
+extern volatile UINT32 gPwBooting;   // Smp.c
+
+STATIC EFI_GUID  mGuidUBio = EFI_BLOCK_IO_PROTOCOL_GUID;
+STATIC EFI_GUID  mGuidUDp  = EFI_DEVICE_PATH_PROTOCOL_GUID;
+STATIC EFI_HANDLE mUHandle;
+STATIC UINT64    mULast;
+
+STATIC
+VOID
+UPatchGpt (
+  UINT8  *H
+  )
+{
+  UINT32 Sz, Crc = 0;
+
+  if (CompareMem (H, "EFI PART", 8) != 0) {
+    return;
+  }
+  CopyMem (&Sz, H + 12, 4);
+  if (Sz == 92) {
+    return;
+  }
+  Sz = 92;
+  CopyMem (H + 12, &Sz, 4);
+  ZeroMem (H + 16, 4);
+  gBS->CalculateCrc32 (H, 92, &Crc);
+  CopyMem (H + 16, &Crc, 4);
+}
+
+STATIC EFI_STATUS EFIAPI UBioReset (IN EFI_BLOCK_IO_PROTOCOL *This, IN BOOLEAN Ext) { return EFI_SUCCESS; }
+
+STATIC
+EFI_STATUS
+EFIAPI
+UBioRead (
+  IN EFI_BLOCK_IO_PROTOCOL  *This,
+  IN UINT32                 MediaId,
+  IN EFI_LBA                Lba,
+  IN UINTN                  Size,
+  OUT VOID                  *Buf
+  )
+{
+  UINT8  *P = (UINT8 *)Buf;
+  UINT64 L  = Lba;
+  UINT64 Left;
+
+  if (Buf == NULL || (Size % 4096) != 0) {
+    return EFI_BAD_BUFFER_SIZE;
+  }
+  Left = Size / 4096;
+  if (Left == 0) {
+    return EFI_SUCCESS;
+  }
+  if (Lba + Left - 1 > mULast || Lba > 0xFFFFFFFFULL) {
+    return EFI_INVALID_PARAMETER;
+  }
+  while (Left != 0) {
+    UINT32 N = (Left > DATA_SIZE / 4096) ? (DATA_SIZE / 4096) : (UINT32)Left;
+    UINT8  Cdb[16];
+    UINT32 K;
+
+    ZeroMem (Cdb, sizeof (Cdb));
+    Cdb[0] = 0x28;
+    Be32 (Cdb + 2, (UINT32)L);
+    Cdb[7] = (UINT8)(N >> 8);
+    Cdb[8] = (UINT8)N;
+    if (UfsExec (0, Cdb, 2, N * 4096) != 0) {
+      return EFI_DEVICE_ERROR;
+    }
+    CopyMem (P, mData, N * 4096);
+    for (K = 0; K < N; K++) {
+      if (L + K == 1 || L + K == mULast) {
+        UPatchGpt (P + K * 4096);
+      }
+    }
+    P    += N * 4096;
+    L    += N;
+    Left -= N;
+  }
+  if (gPwBooting) {
+    MmioWrite32 (0x10020008, 0xFFFF);      // carezza al watchdog: il tick UEFI puo' non girare dentro bootmgr
+  }
+  return EFI_SUCCESS;
+}
+
+STATIC
+EFI_STATUS
+EFIAPI
+UBioWrite (
+  IN EFI_BLOCK_IO_PROTOCOL  *This,
+  IN UINT32                 MediaId,
+  IN EFI_LBA                Lba,
+  IN UINTN                  Size,
+  IN VOID                   *Buf
+  )
+{
+  return EFI_WRITE_PROTECTED;
+}
+
+STATIC EFI_STATUS EFIAPI UBioFlush (IN EFI_BLOCK_IO_PROTOCOL *This) { return EFI_SUCCESS; }
+
+STATIC EFI_BLOCK_IO_MEDIA    mUMedia = { 1, FALSE, TRUE, FALSE, TRUE, FALSE, 4096, 8, 0 };
+STATIC EFI_BLOCK_IO_PROTOCOL mUBio   = { EFI_BLOCK_IO_PROTOCOL_REVISION, &mUMedia, UBioReset, UBioRead, UBioWrite, UBioFlush };
+
+typedef struct {
+  VENDOR_DEVICE_PATH       Vendor;
+  EFI_DEVICE_PATH_PROTOCOL End;
+} U_DP;
+
+STATIC U_DP mUDp = {
+  {
+    { HARDWARE_DEVICE_PATH, HW_VENDOR_DP, { sizeof (VENDOR_DEVICE_PATH), 0 } },
+    { 0x7a3c19e4, 0x5b2d, 0x4c8f, { 0x9a, 0x61, 0x55, 0x46, 0x53, 0x45, 0x58, 0x59 } }
+  },
+  { END_DEVICE_PATH_TYPE, END_ENTIRE_DEVICE_PATH_SUBTYPE, { sizeof (EFI_DEVICE_PATH_PROTOCOL), 0 } }
+};
+
+// "ufs bio": sveglia il disco, legge la capacita' della LUN 0, pubblica il Block IO e collega i driver (partizioni, FAT).
+// Out[0] = ultimo LBA, Out[1] = handle Block IO prima, Out[2] = dopo ConnectController (le partizioni ne aggiungono una per voce).
+STATIC
+INTN
+UfsBioPublish (
+  UINT32  *Out
+  )
+{
+  UINT8      Cdb[16];
+  INTN       Rc;
+  UINT32     I;
+  UINTN      N0 = 0, N1 = 0;
+  EFI_HANDLE *Hb = NULL;
+
+  if (mUHandle != NULL) {
+    return 0;
+  }
+  Rc = UfsInit ();
+  if (Rc != 0) {
+    return Rc;
+  }
+  mVariant = 2;
+  ZeroMem (Cdb, sizeof (Cdb));
+  Cdb[0] = 0x1B;
+  Cdb[4] = 0x10;                                   // START STOP UNIT: power condition 1 (active)
+  UfsExec (0xD0, Cdb, 0, 0);
+  for (I = 0; I < 10; I++) {
+    ZeroMem (Cdb, sizeof (Cdb));
+    if (UfsExec (0, Cdb, 0, 0) == 0) {
+      break;
+    }
+    gBS->Stall (100000);
+  }
+  ZeroMem (Cdb, sizeof (Cdb));
+  Cdb[0] = 0x25;
+  Rc = UfsExec (0, Cdb, 2, 8);
+  if (Rc != 0) {
+    return Rc;
+  }
+  mULast = ((UINT32)mData[0] << 24) | ((UINT32)mData[1] << 16) | ((UINT32)mData[2] << 8) | mData[3];
+  mBlk   = ((UINT32)mData[4] << 24) | ((UINT32)mData[5] << 16) | ((UINT32)mData[6] << 8) | mData[7];
+  if (mBlk != 4096) {
+    return -20;
+  }
+  mUMedia.LastBlock = mULast;
+  Out[0] = (UINT32)mULast;
+  gBS->LocateHandleBuffer (ByProtocol, &mGuidUBio, NULL, &N0, &Hb);
+  if (Hb != NULL) {
+    gBS->FreePool (Hb);
+    Hb = NULL;
+  }
+  Out[1] = (UINT32)N0;
+  if (EFI_ERROR (gBS->InstallMultipleProtocolInterfaces (&mUHandle, &mGuidUBio, &mUBio, &mGuidUDp, &mUDp, NULL))) {
+    mUHandle = NULL;
+    return -21;
+  }
+  gBS->ConnectController (mUHandle, NULL, NULL, TRUE);
+  gBS->LocateHandleBuffer (ByProtocol, &mGuidUBio, NULL, &N1, &Hb);
+  if (Hb != NULL) {
+    gBS->FreePool (Hb);
+  }
+  Out[2] = (UINT32)N1;
+  return 0;
+}
+
 // Op: 0 init, 1 ssu(A=power condition), 2 tur(A=lun), 3 cap(A=lun), 4 read(A=lun,B=lba,C=blocks), 5 variant(A)
 // Out[0..3] results. Returns scsi status (>=0) or negative error.
 INTN
@@ -230,6 +418,10 @@ UfsDo (
   if (Op == 5) {
     mVariant = A;
     return 0;
+  }
+  if (Op == 7) {
+    Rc = UfsBioPublish (Out);
+    return Rc;
   }
   Rc = UfsInit ();
   if (Op == 0 || Rc != 0) {
